@@ -136,7 +136,7 @@ module.exports = function createSetup(ctx) {
       '<div class="row stack"><div><label for="iLayout">Layout</label>' +
       '<select id="iLayout"><option value="stack"' + (s.infoLayout === 'banner' ? '' : ' selected') + '>Stack (one row per line)</option>' +
       '<option value="banner"' + (s.infoLayout === 'banner' ? ' selected' : '') + '>Banner (single line)</option></select></div>' +
-      '<div><label for="iShow">Show for (seconds)</label><input id="iShow" type="number" min="1" max="60" step="1" value="' + esc(Math.round((s.infoShowMs || 5000) / 1000)) + '"></div>' +
+      '<div><label for="iShow">Show for (seconds)</label><input id="iShow" type="number" min="1" max="60" step="1" value="' + esc(Math.round((s.infoShowMs || 3000) / 1000)) + '"></div>' +
       '<div><label for="iDelay">Appear delay (seconds)</label><input id="iDelay" type="number" min="0" max="10" step="1" value="' + esc(Math.round((s.infoDelayMs !== undefined ? s.infoDelayMs : 1000) / 1000)) + '"></div></div>' +
       '<label>Rows shown on the info bar</label>' +
       '<div class="filters">' +
