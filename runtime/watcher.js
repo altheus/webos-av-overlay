@@ -823,13 +823,35 @@ function dB(steps) {
 // The app may be mid-close (info bar finishing) when the volume changes, which drops the launch;
 // repeating it shortly afterwards guarantees the popup appears (a relaunch just refreshes it).
 var volTimer = null;
-function showVolume(value, mute) {
-  launch({ volume: value, mute: mute, text: state.volumeText, output: 'yamaha', volFontSize: volFontSize, infoFontSize: infoFontSize });
+function volumePopupAllowed() {
+  return !pioneer || (tvPower === 'Active' && !menuOpen);
+}
+
+function showVolume() {
+  function display() {
+    if (!volumePopupAllowed() || (state.volume === null && !state.mute)) return;
+    launch({ volume: state.volume, mute: state.mute, text: state.volumeText,
+      volFontSize: volFontSize, infoFontSize: infoFontSize });
+  }
+  display();
   if (volTimer) clearTimeout(volTimer);
   volTimer = setTimeout(function () {
     volTimer = null;
-    launch({ volume: state.volume, mute: state.mute, text: state.volumeText, output: 'yamaha', volFontSize: volFontSize, infoFontSize: infoFontSize });
+    display();
   }, 600);
+}
+
+function updateVolume(value, text, mute) {
+  var current = value === null ? null : value + ':' + mute;
+  var changed = lastVolume !== null && current !== null && lastVolume !== current;
+  state.volume = value;
+  state.volumeText = text;
+  state.mute = mute;
+  lastVolume = current;
+  if (changed && volumePopupAllowed()) {
+    log('volume ' + current);
+    showVolume();
+  }
 }
 
 function handleStatus(s) {
@@ -841,18 +863,13 @@ function handleStatus(s) {
     return;
   }
 
-  var value = readVolume(s), mute = !!s.mute, current = value + ':' + mute;
+  var value = readVolume(s), mute = !!s.mute;
   if (state.mute && !mute && state.volume !== null) { // un-muted: by the user, or by an input switch just now or just after
     muteLostAt = Date.now();
     if (inputSwitchAt && muteLostAt - inputSwitchAt < MUTE_WINDOW) { remuteAmp('switch came first'); return; }
   }
-  state.volume = value; state.volumeText = volumeText(s, value); state.mute = mute; state.updated = new Date();
-  if (lastVolume === null) { lastVolume = current; log('watching ' + AMP_HOST + ' at ' + current); }
-  else if (current !== lastVolume) {
-    lastVolume = current;
-    log('volume ' + current);
-    showVolume(value, mute);
-  }
+  state.updated = new Date();
+  updateVolume(value, volumeText(s, value), mute);
 
   var prog = s.direct ? 'Direct' : (PROGRAMS[s.sound_program] || s.sound_program || '');
   if (!s.direct && s.sound_program === 'surr_decoder' && DECODERS[s.surr_decoder_type]) {
@@ -1070,17 +1087,14 @@ function pollPioneer() {
       currentPioneer = null;
       applyPioneerMode(error ? null : amp);
       state.audio = state.program = null;
-      state.volume = state.volumeText = null;
-      state.mute = false;
+      updateVolume(null, null, false);
       return;
     }
     currentPioneer = amp;
     state.lastOk = state.updated = new Date();
     state.audio = amp.audio;
     state.program = [amp.mode, amp.playingMode !== amp.mode ? amp.playingMode : null].filter(Boolean).join(' · ') || null;
-    state.volume = amp.volume;
-    state.volumeText = amp.volume === null ? null : amp.volume.toFixed(1) + ' dB';
-    state.mute = amp.mute;
+    updateVolume(amp.volume, amp.volume === null ? null : amp.volume.toFixed(1) + " dB", amp.mute);
     applyPioneerMode(amp);
   });
 }
@@ -1372,7 +1386,7 @@ if (pioneer) {
   setInterval(checkShieldModes, POLL_MS);
 }
 else setInterval(function () { fetchStatus(true); }, RESUBSCRIBE_MS);
-setInterval(function () { fetchStatus(false); }, POLL_MS);
+setInterval(function () { fetchStatus(false); }, pioneer ? 1000 : POLL_MS);
 setInterval(fetchSignal, SIGNAL_POLL_MS);
 setInterval(fetchTvAudio, SIGNAL_POLL_MS);
 setInterval(fetchPlex, PLEX_POLL_MS);
