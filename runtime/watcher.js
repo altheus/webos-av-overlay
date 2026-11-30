@@ -10,9 +10,9 @@ var dgram = require('dgram');
 var execFile = require('child_process').execFile;
 var fs = require('fs');
 var shared = require('./shared.js');
-shared.reapOrphanSubscriptions(); // helpers left by an earlier watcher that was killed hard
 
 // Settings live in SETTINGS_FILE (written by the installer and the /setup page); environment variables are fallbacks.
+var pioneer = null;
 var AMP_HOST = process.env.EARC_AMP_HOST || '';
 var AMP_PORT = Number(process.env.EARC_AMP_PORT) || 80;
 var EVENT_PORT = 41100;
@@ -49,7 +49,7 @@ var DECODERS = {
   dolby_pl2x_movie: 'Dolby PLIIx Movie', dolby_pl2x_music: 'Dolby PLIIx Music',
   dolby_pl2x_game: 'Dolby PLIIx Game', dts_neo6_cinema: 'DTS Neo:6 Cinema', dts_neo6_music: 'DTS Neo:6 Music'
 };
-var HDR = { dolbyvision: 'Dolby Vision', hdr10: 'HDR10', hdr10plus: 'HDR10+', 'hdr10+': 'HDR10+', hlg: 'HLG',
+var HDR = { dolbyvision: 'Dolby Vision', dolby: 'Dolby Vision', dolby_ll: 'Dolby Vision', hdr10: 'HDR10', hdr10plus: 'HDR10+', 'hdr10+': 'HDR10+', hlg: 'HLG',
   technicolor: 'Technicolor HDR', none: 'SDR', sdr: 'SDR', '': 'SDR' };
 var COLOUR = { dcip3d65: 'DCI-P3 D65', dcip3theater: 'DCI-P3', bt2020: 'BT.2020', bt2020ycc: 'BT.2020',
   bt2020rgb: 'BT.2020', bt709: 'BT.709', itu709: 'BT.709', bt601: 'BT.601', itu601: 'BT.601', xvycc601: 'xvYCC 601', xvycc709: 'xvYCC 709' };
@@ -83,6 +83,7 @@ var jellyfinSettings = null; // {url, apiKey, deviceName} — apiKey is private:
 try {
   var loaded = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'));
   autoInfo = loaded.autoInfo !== false;
+  if (loaded.pioneer && loaded.pioneer.host) pioneer = loaded.pioneer;
   tvAudio = loaded.tvAudio === true;
   pinWanted = loaded.pinOnTv === true;
   if (CORNERS.indexOf(loaded.corner) >= 0) corner = loaded.corner;
@@ -107,6 +108,7 @@ try {
     writeLog('settings could not be read (' + e.message + '); a copy was kept as ' + SETTINGS_FILE + '.bad');
   }
 }
+if (!pioneer) shared.reapOrphanSubscriptions();
 var saveTimer = null;
 function saveSoon() { // for frequent, unimportant changes (the "seen apps" list): one write after things go quiet
   if (saveTimer) return;
@@ -118,7 +120,7 @@ function saveSettings() {
     shared.writeFileAtomic(SETTINGS_FILE, JSON.stringify({ autoInfo: autoInfo, pinOnTv: tvPinned || undefined, tvAudio: tvAudio || undefined, corner: corner, volumeDisplay: volumeDisplay, ampHost: AMP_HOST, ampPort: AMP_PORT,
       infoShowMs: infoShowMs, infoDelayMs: infoDelayMs, infoLayout: infoLayout, hiddenRows: hiddenRows.length ? hiddenRows : undefined, rowOrder: rowOrder.length ? rowOrder : undefined,
       volFontSize: volFontSize !== 100 ? volFontSize : undefined, infoFontSize: infoFontSize !== 100 ? infoFontSize : undefined,
-      plex: plexSettings || undefined, jellyfin: jellyfinSettings || undefined, sound: soundSettings || undefined }, null, 1)); // 0600: may hold the Plex token / Jellyfin API key
+      pioneer: pioneer || undefined, plex: plexSettings || undefined, jellyfin: jellyfinSettings || undefined, sound: soundSettings || undefined }, null, 1)); // 0600: may hold the Plex token / Jellyfin API key
   } catch (e) { log('settings save failed: ' + e.message); }
 }
 var infoTimer = null, signalInFlight = false, tvPinned = false; // tvPinned: info bar held on screen (reported by the app)
@@ -141,6 +143,12 @@ var lastLaunchAt = 0;
 function launch(params, id) {
   lastLaunchAt = Date.now();
   if (WATCHER_URL) params = Object.assign({ watcherBase: WATCHER_URL }, params);
+  if (pioneer) {
+    shared.lunaJson(LUNA, 'luna://com.webos.applicationManager/launch', JSON.stringify({ id: id || APP_ID, params: params }), function (result) {
+      if (!result || !result.returnValue) log('launch failed: ' + (result && result.errorText || 'no response'));
+    });
+    return;
+  }
   execFile(LUNA, ['-n', '1', 'luna://com.webos.applicationManager/launch',
     JSON.stringify({ id: id || APP_ID, params: params })], function (error) {
     if (error) log('launch failed: ' + error.message);
@@ -165,6 +173,7 @@ function changeChannel(up) {
 }
 
 function ampGet(path, headers, cb) {
+  if (pioneer) { cb(new Error('Yamaha control is unavailable for Pioneer')); return; }
   if (!AMP_HOST) { cb(new Error('amp not configured - open http://<tv>:' + INFO_HTTP_PORT + '/setup')); return; }
   shared.getJson({ host: AMP_HOST, port: AMP_PORT, path: '/YamahaExtendedControl/v1' + path, headers: headers || {}, timeout: 1500, maxBytes: 65536 },
     function (err, j) { cb(err, err ? undefined : j); });
@@ -173,7 +182,7 @@ function ampGet(path, headers, cb) {
 // Switch the amp's front-panel volume scale via the YNCA XML API (the same endpoint the web setup UI uses).
 // Called when the overlay's volumeDisplay changes to/from 'db' so the front panel matches.
 function syncAmpVolumeScale(toDb) {
-  if (!AMP_HOST) return;
+  if (pioneer || !AMP_HOST) return;
   var scale = toDb ? 'dB' : '0-97';
   var xml = '<?xml version="1.0" encoding="utf-8"?><YAMAHA_AV cmd="PUT"><Main_Zone><Volume><Scale>' + scale + '</Scale></Volume></Main_Zone></YAMAHA_AV>';
   var req = http.request({ host: AMP_HOST, port: AMP_PORT, method: 'POST', path: '/YamahaRemoteControl/ctrl',
@@ -252,13 +261,15 @@ function fetchNowPlaying() {
 // withheld (bar, pages and status.json) and a "not responding" note takes their place instead of the last known value.
 var STALE_MS = 6000;
 var startedAt = Date.now();
+function receiverSet() { return !!(pioneer || AMP_HOST); }
 function ampReachable() {
+  if (pioneer) return pioneerOnline && Date.now() - state.lastOk.getTime() < STALE_MS;
   if (!AMP_HOST) return false;
   if (state.lastOk) return Date.now() - state.lastOk.getTime() < STALE_MS;
   return Date.now() - startedAt < 5000; // just started, the first read is still on its way
 }
 function lastSeenText() {
-  if (!AMP_HOST) return 'No receiver address set (open /setup)';
+  if (!receiverSet()) return 'No receiver address set (open /setup)';
   if (!state.lastOk) return 'Not reached since the overlay started';
   var secs = Math.round((Date.now() - state.lastOk.getTime()) / 1000);
   if (secs < 90) return 'Last answered ' + secs + ' s ago';
@@ -281,7 +292,7 @@ function orderedKeys() { // every row key, in the order set on /status (keys it 
   return rowOrder.concat(ROW_KEYS.filter(function (k) { return rowOrder.indexOf(k) < 0; }));
 }
 function lab(k, text) { return text && hiddenRows.indexOf(k) < 0 ? shared.ROW_LABELS[k] + ': ' + text : null; } // one bar line: "Video: 3840x2160p ...", or null when empty or hidden
-function launchInfo(pin) {
+function launchInfo(pin, modesOnly) {
   var al = appLabel();
   var up = ampReachable();
   var tva = tvAudio ? state.tvAudio : null;
@@ -289,7 +300,7 @@ function launchInfo(pin) {
   var plex = state.plex ? state.plex.replace(/^Plex: /, '') : null, jelly = state.jellyfin ? state.jellyfin.replace(/^Jellyfin: /, '') : null;
   // fixed lines first, then the rest in the order chosen on /status; the title is only used for "Receiver not responding"
   var head, by;
-  var tvOnly = !AMP_HOST; // no receiver set (for example a non-Yamaha setup): show what the TV, Plex and Jellyfin know, without receiver messages
+  var tvOnly = !receiverSet(); // no receiver set (for example a non-Yamaha setup): show what the TV, Plex and Jellyfin know, without receiver messages
   if (!up) {
     head = tvOnly ? [] : [lastSeenText()];
     by = { source: lab('source', sourceLabel()), app: lab('app', al), tvaudio: lab('tvaudio', tva), plex: tvOnly ? lab('plex', plex) : null, jellyfin: tvOnly ? lab('jellyfin', jelly) : null,
@@ -303,8 +314,13 @@ function launchInfo(pin) {
     by = { program: lab('program', state.program), volume: lab('volume', vol), source: lab('source', sourceLabel()), app: lab('app', al), audio: lab('audio', state.audio), tvaudio: lab('tvaudio', tva), plex: lab('plex', plex), jellyfin: lab('jellyfin', jelly),
       processing: lab('processing', state.processing), video: lab('video', state.video), colour: lab('colour', state.colour) };
   }
+  if (modesOnly) {
+    head = [];
+    by = { video: by.video, audio: by.audio, program: by.program };
+  }
   var segs = head.concat(orderedKeys().map(function (k) { return by[k]; })).filter(function (x) { return !!x; });
-  var title = up || tvOnly ? '' : 'Receiver not responding';
+  if (modesOnly && !segs.length) return;
+  var title = modesOnly || up || tvOnly ? '' : 'Receiver not responding';
   var volIdx = by.volume ? segs.indexOf(by.volume) : -1; // lets the app keep this line current when the volume changes while the bar is up
   var params = { info: { title: title, segs: segs, showMs: infoShowMs, layout: infoLayout, volIdx: volIdx, volLabel: shared.ROW_LABELS.volume }, corner: corner, volFontSize: volFontSize, infoFontSize: infoFontSize };
   log('info bar: ' + [title].concat(segs).filter(function (x) { return !!x; }).join(' | '));
@@ -314,6 +330,7 @@ function launchInfo(pin) {
 }
 
 function scheduleInfo(reason, delay, pin, force) {
+  if (pioneer && !force && !tvPinned) return;
   // a bar that is pinned on screen keeps updating even with Auto info off (that setting only stops it popping up)
   if (!autoInfo && !force && !tvPinned) { log('info change (auto info off): ' + reason); return; }
   log('info change: ' + reason);
@@ -336,7 +353,7 @@ function showInfoNow(via, pin) {
   fetchTvAudio();
   fetchPlex();
   fetchJellyfin();
-  scheduleInfo('on demand refresh', 700, pin, true);
+  if (!pioneer) scheduleInfo('on demand refresh', 700, pin, true);
 }
 
 function hideInfo(via) {
@@ -407,11 +424,11 @@ function noteInputSwitch() {
 }
 function onForegroundChange(id, prev) { lastFg = id; if (prev && id !== prev) noteInputSwitch(); evaluateLost(prev); }
 function onRunning(j) {
-  if (!tvPinned) { overlayLost = false; return; }
   if (!j) return;
   var running = JSON.stringify(j), menuWas = menuOpen;
   menuOpen = MENU_APPS.test(running);
   if (menuOpen || menuWas) lastMenuAt = Date.now();
+  if (!tvPinned) { overlayLost = false; return; }
   if (menuWas && !menuOpen && running.indexOf('"' + APP_ID + '"') < 0) { log('TV menu closed; restoring the bar'); scheduleRestore('menu closed', 800); }
   if (running.indexOf('"' + APP_ID + '"') >= 0) { overlayLost = false; barFg = lastFg; return; }
   if (overlayLost || Date.now() - lastLaunchAt < 3000) return; // a launch in progress is not yet in the list
@@ -445,7 +462,7 @@ function esc(t) {
 
 function snapshot() {
   var up = ampReachable();
-  return { version: shared.APP_VERSION, tvName: state.tvName, sourceLabel: sourceLabel(), reachable: up, receiverSet: !!AMP_HOST, lastOk: state.lastOk ? state.lastOk.toISOString() : null, receiverNote: up ? null : lastSeenText(),
+  return { version: shared.APP_VERSION, tvName: state.tvName, sourceLabel: sourceLabel(), reachable: up, receiverSet: receiverSet(), receiver: pioneer ? 'Pioneer' : (AMP_HOST ? 'Yamaha' : null), infoShowMs: infoShowMs, lastOk: state.lastOk ? state.lastOk.toISOString() : null, receiverNote: up ? null : lastSeenText(),
     program: up ? state.program : null, volume: up ? state.volume : null, mute: state.mute, source: state.source, audio: up ? state.audio : null, tvAudio: tvAudio ? state.tvAudio : null,
     plex: state.plex, jellyfin: state.jellyfin, processing: up ? state.processing : null, video: state.video, colour: state.colour, pinned: tvPinned, autoInfo: autoInfo, volumeText: up ? state.volumeText : null, ampInput: up ? state.ampInput : null, ampLocal: up && state.ampLocal, nowPlaying: up ? state.nowPlaying : null, app: profiles ? profiles.current().key : null, appKind: profiles ? profiles.current().kind : null, appLabel: appLabel(),
     updated: state.updated ? state.updated.toISOString() : null };
@@ -628,7 +645,7 @@ var setupHandler = require('./setup.js')({
   volumeModes: VOLUME_MODES,
   getSettings: function () {
     var p = readPlexConfig(), j = readJellyfinConfig();
-    return { ampHost: AMP_HOST, ampPort: AMP_PORT, autoInfo: autoInfo, tvAudio: tvAudio, corner: corner, volumeDisplay: volumeDisplay,
+    return { pioneer: !!pioneer, ampHost: AMP_HOST, ampPort: AMP_PORT, autoInfo: autoInfo, tvAudio: tvAudio, corner: corner, volumeDisplay: volumeDisplay,
       infoShowMs: infoShowMs, infoDelayMs: infoDelayMs, infoLayout: infoLayout, hiddenRows: hiddenRows,
       plexUrl: p ? p.url : '', plexPlayer: p && p.player_ip ? p.player_ip : '', plexTokenSet: !!p,
       jellyfinUrl: j ? j.url : '', jellyfinDevice: j && j.deviceName ? j.deviceName : '', jellyfinApiKeySet: !!j,
@@ -837,6 +854,7 @@ function handleStatus(s) {
 }
 
 function fetchStatus(subscribe) {
+  if (pioneer) { pollPioneer(); return; }
   if (inFlight) { refetch = true; return; }
   inFlight = true;
   var headers = subscribe ? { 'X-AppName': 'MusicCast/1.0(earc-overlay)', 'X-AppPort': String(EVENT_PORT) } : null;
@@ -850,7 +868,7 @@ function fetchStatus(subscribe) {
 
 // ---------- amp signal info (audio format) ----------
 function fetchSignal() {
-  if (signalInFlight) return;
+  if (pioneer || signalInFlight) return;
   signalInFlight = true;
   ampGet('/main/getSignalInfo', null, function (err, j) {
     signalInFlight = false;
@@ -937,7 +955,10 @@ function handleVideo(resp) {
   if (!resp || !resp.video) return;
   var v = null;
   for (var i = 0; i < resp.video.length; i++) if (resp.video[i].sink === 'MAIN') v = resp.video[i];
-  if (!v || !v.connected || !v.width) return; // TV UI / no signal: keep last state
+  if (!v || !v.connected || !v.width) {
+    if (pioneer) state.video = null;
+    return;
+  }
   var vi = v.videoInfo || {};
   var hdr = HDR[String(vi.hdrType || '').toLowerCase()] || vi.hdrType || 'SDR';
   var scan = v.scanType === 'interlaced' ? 'i' : 'p';
@@ -959,6 +980,7 @@ function handleVideo(resp) {
   var prevSource = state.source;
   state.source = m ? 'HDMI ' + m[1] : (/livetv|tvsource|dtv/i.test(app + v.connectedSource) ? 'Live TV' : (v.connectedSource === 'VDEC' ? 'LG TV apps' : (v.connectedSource || null))); // VDEC = the TV's own video decoder (apps running on the TV)
   // Switching input closes the overlay window; bring a pinned bar back once the new input has settled.
+  if (pioneer && prevSource !== state.source) modeChanges.reset();
   if (prevSource && state.source && prevSource !== state.source) noteInputSwitch();
   if (tvPinned && prevSource && state.source && prevSource !== state.source) {
     log('input changed to ' + state.source + ' while pinned; restoring the bar');
@@ -975,6 +997,50 @@ var subscriptions = [];
 function startVideoWatch() {
   subscriptions.push(shared.lunaSubscribe(LUNA, 'luna://com.webos.service.videooutput/getStatus', '{"subscribe":true}', handleVideo, log, 'video'));
   subscriptions.push(shared.lunaSubscribe(LUNA, 'luna://com.webos.applicationManager/running', '{"subscribe":true}', onRunning, log, 'running'));
+}
+
+// ---------- Shield split-HDMI mode changes ----------
+var modeChanges = require('./mode-changes.js')();
+var pioneerProtocol = require('./pioneer.js');
+var pioneerInFlight = false, pioneerOnline = false, pioneerCodec = null;
+
+function pollPioneer() {
+  if (pioneerInFlight) return;
+  pioneerInFlight = true;
+  pioneerProtocol.readStatus(pioneer, function (error, amp) {
+    pioneerInFlight = false;
+    if (error && error.message !== lastError) log(error.message);
+    lastError = error ? error.message : null;
+    pioneerOnline = !error && amp.on;
+    if (!pioneerOnline) {
+      state.audio = state.program = pioneerCodec = null;
+      state.volume = state.volumeText = null;
+      state.mute = false;
+      return;
+    }
+    var shieldAudio = amp.input === pioneer.input;
+    state.lastOk = state.updated = new Date();
+    state.audio = shieldAudio ? amp.audio : null;
+    state.program = shieldAudio ? amp.mode : null;
+    pioneerCodec = shieldAudio ? amp.codec : null;
+    state.volume = amp.volume;
+    state.volumeText = amp.volume === null ? null : amp.volume.toFixed(1) + ' dB';
+    state.mute = amp.mute;
+  });
+}
+
+function checkShieldModes() {
+  if (state.source !== pioneer.tvInput) return;
+  var inputApp = 'com.webos.app.hdmi' + pioneer.tvInput.slice(-1);
+  // A menu or an HDMI relock can interrupt the picture. Keep the established
+  // mode but clear the observations so the next valid picture must settle.
+  if (!state.video || menuOpen || (lastFg && lastFg !== inputApp && lastFg !== APP_ID)) {
+    modeChanges.sample([]);
+    return;
+  }
+  var amp = ampReachable();
+  var changed = modeChanges.sample([state.video, amp && pioneerCodec, amp && state.program]);
+  if (changed && autoInfo) launchInfo(false, !tvPinned);
 }
 
 // ---------- Plex Media Server session details (source codec / channels / bitrate) ----------
@@ -1159,7 +1225,7 @@ sock.on('message', function (msg) {
   } catch (e) {}
 });
 sock.on('error', function (e) { log('udp error: ' + e.message); });
-sock.bind(EVENT_PORT, function () { log('listening for amp events on udp/' + EVENT_PORT); });
+if (!pioneer) sock.bind(EVENT_PORT, function () { log('listening for amp events on udp/' + EVENT_PORT); });
 
 function stop() {
   try { sock.close(); } catch (e) {}
@@ -1188,13 +1254,14 @@ function restorePin(attempt) {
 }
 if (pinWanted) setTimeout(function () { restorePin(0); }, 8000);
 
-log('service starting (yamaha ' + (AMP_HOST || 'not configured') + ', with signal info)');
+log('service starting (' + (pioneer ? 'Pioneer split HDMI on ' + pioneer.tvInput : 'Yamaha ' + (AMP_HOST || 'not configured')) + ')');
 // the app can be removed from the Homebrew Channel without any uninstall hook; clean up after ourselves then (TV only)
 require('./orphan.js').start({ runtimeDir: __dirname, appId: APP_ID, log: log, onOrphaned: stop });
 fetchStatus(true);
 fetchSignal();
 startVideoWatch();
-setInterval(function () { fetchStatus(true); }, RESUBSCRIBE_MS);
+if (pioneer) setInterval(checkShieldModes, POLL_MS);
+else setInterval(function () { fetchStatus(true); }, RESUBSCRIBE_MS);
 setInterval(function () { fetchStatus(false); }, POLL_MS);
 setInterval(fetchSignal, SIGNAL_POLL_MS);
 setInterval(fetchTvAudio, SIGNAL_POLL_MS);

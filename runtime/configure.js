@@ -39,6 +39,16 @@ function set(input) {
     if (i > 0) v[line.slice(0, i).trim()] = line.slice(i + 1).replace(/\r$/, '');
   });
   var s = readJson(SETTINGS_FILE);
+  if (v.pioneerHost) {
+    var pioneerPort = Number(v.pioneerPort || 2323);
+    if (!HOST_RE.test(v.pioneerHost) || !Number.isInteger(pioneerPort) ||
+        pioneerPort < 1 || pioneerPort > 65535 || !/^HDMI [1-4]$/.test(v.pioneerTvInput) ||
+        !/^\d{2}$/.test(v.pioneerInput)) {
+      console.error('Pioneer requires a valid host, port, TV input (HDMI 1–4), and two-digit receiver input');
+      process.exit(2);
+    }
+    s.pioneer = { host: v.pioneerHost, port: pioneerPort, tvInput: v.pioneerTvInput, input: v.pioneerInput };
+  }
   if (v.ampClear === 'yes') delete s.ampHost; // no receiver: the info bar then shows only what the TV knows
   else if (v.ampHost !== undefined && v.ampHost !== '') {
     if (!HOST_RE.test(v.ampHost)) { console.error('invalid amp host'); process.exit(2); }

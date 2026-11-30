@@ -12,6 +12,10 @@
 #   EARC_PLEX_URL         Plex server URL, e.g. http://192.168.1.10:32400
 #   EARC_PLEX_TOKEN       Plex token (never put this in shell history; the prompt hides it)
 #   EARC_PLEX_PLAYER_IP   only show the Plex session from this player
+#   EARC_PIONEER_HOST    Pioneer receiver address for the read-only split-HDMI profile
+#   EARC_PIONEER_PORT    Pioneer status port (default 2323)
+#   EARC_PIONEER_TV_INPUT  corresponding TV input, e.g. HDMI 1
+#   EARC_PIONEER_INPUT   two-digit Pioneer input code, e.g. 25
 #   EARC_AUTO_INFO        on|off  show the info bar by itself when the stream/amp info changes
 #   EARC_TV_AUDIO         on|off  show the "Audio (TV)" line: the audio the TV itself sees on its input
 #   EARC_CORNER           top-left|top-center|top-right|middle-left|middle-right|bottom-left|bottom-center|bottom-right
@@ -153,7 +157,7 @@ if [ "$INTERACTIVE" = 1 ]; then
 	if [ -z "$TV_AUDIO" ]; then
 		DEF_TVA=$(cur tvAudio); [ -n "$DEF_TVA" ] || DEF_TVA=off
 		# with no receiver the TV's own audio line is the only audio information, so suggest it
-		if [ "$AMP_CLEAR" = 1 ] || { [ -z "$AMP_HOST" ] && [ -z "$(cur ampHost)" ]; }; then DEF_TVA=on; fi
+		if [ -z "${EARC_PIONEER_HOST:-}" ] && { [ "$AMP_CLEAR" = 1 ] || { [ -z "$AMP_HOST" ] && [ -z "$(cur ampHost)" ]; }; }; then DEF_TVA=on; fi
 		printf 'Show an "Audio (TV)" line (the audio format, channels and rate the TV itself sees on its input)? (on/off) [%s]: ' "$DEF_TVA"
 		read -r TV_AUDIO || TV_AUDIO=
 		[ -n "$TV_AUDIO" ] || TV_AUDIO=$DEF_TVA
@@ -177,6 +181,10 @@ sleep 1'
 
 # values go to the TV on stdin so the token never appears on a command line
 {
+	if [ -n "${EARC_PIONEER_HOST:-}" ]; then
+		printf 'pioneerHost=%s\npioneerPort=%s\npioneerTvInput=%s\npioneerInput=%s\n' \
+			"$EARC_PIONEER_HOST" "${EARC_PIONEER_PORT:-2323}" "${EARC_PIONEER_TV_INPUT:-}" "${EARC_PIONEER_INPUT:-}"
+	fi
 	[ -z "$AMP_HOST" ] || printf 'ampHost=%s\n' "$AMP_HOST"
 	[ "$AMP_CLEAR" != 1 ] || printf 'ampClear=yes\n'
 	[ -z "$TV_AUDIO" ] || printf 'tvAudio=%s\n' "$TV_AUDIO"
@@ -188,7 +196,7 @@ sleep 1'
 	[ -z "$CORNER" ] || printf 'corner=%s\n' "$CORNER"
 } | ssh_tv "$CONFIGURE set"
 
-if [ "$AMP_CLEAR" = 1 ] || { [ -z "$AMP_HOST" ] && [ -z "$(cur ampHost)" ]; }; then
+if [ -z "${EARC_PIONEER_HOST:-}" ] && { [ "$AMP_CLEAR" = 1 ] || { [ -z "$AMP_HOST" ] && [ -z "$(cur ampHost)" ]; }; }; then
 	echo "NOTE: no receiver address is set. The info bar will show only what the TV (and Plex/Jellyfin) knows, with no volume popup"
 	echo "      or sound programs. Add a Yamaha receiver any time at http://<tv>:41101/setup (or the AV Overlay Settings app)."
 fi

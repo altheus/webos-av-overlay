@@ -103,7 +103,7 @@ module.exports = function createSetup(ctx) {
       '@media (min-width:1500px){body{font-size:26px}main{max-width:1200px}input[type=text],input[type=password],input[type=number],select,button,a.btn{font-size:26px;padding:16px 20px}}' +
       'footer{margin-top:1.2em;text-align:center;color:#6b6b73;font-size:.7em}' +
       '</style></head><body><main><h1>AV overlay setup</h1><p>Settings are saved on the TV and apply straight away.</p>' +
-      '<details><summary>' + ico('chev') + ico('amp') + 'Yamaha receiver</summary><div class="row"><div><label for="ampHost">IP address or hostname</label>' +
+      '<details' + (s.pioneer ? ' hidden' : '') + '><summary>' + ico('chev') + ico('amp') + 'Yamaha receiver</summary><div class="row"><div><label for="ampHost">IP address or hostname</label>' +
       '<input id="ampHost" type="text" value="' + esc(s.ampHost) + '" placeholder="e.g. 192.168.1.50" autocomplete="off"></div>' +
       '<div class="narrow"><label for="ampPort">Port</label><input id="ampPort" type="number" min="1" max="65535" value="' + esc(s.ampPort) + '"></div></div>' +
       '</details><details><summary>' + ico('chev') + ico('plex') + 'Plex (optional)</summary><label for="plexUrl">Server URL</label>' +
