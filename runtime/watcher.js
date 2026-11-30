@@ -307,7 +307,7 @@ function overlayLine(key, value) {
   if (!value || hiddenRows.indexOf(key) >= 0) return null;
   return UNLABELLED_OVERLAY_ROWS.indexOf(key) >= 0 ? value : shared.ROW_LABELS[key] + ': ' + value;
 }
-function launchInfo(pin, modesOnly) {
+function launchInfo(pin) {
   var al = appLabel();
   var up = ampReachable();
   var tva = tvAudio ? state.tvAudio : null;
@@ -330,13 +330,8 @@ function launchInfo(pin, modesOnly) {
       processing: overlayLine('processing', state.processing), video: overlayLine('video', state.video),
       speakers: overlayLine('speakers', pioneerSpeakerText()), colour: overlayLine('colour', state.colour) };
   }
-  if (modesOnly) {
-    head = [];
-    by = { video: by.video, audio: by.audio, program: by.program, speakers: by.speakers };
-  }
   var segs = head.concat(orderedKeys().map(function (k) { return by[k]; })).filter(function (x) { return !!x; });
-  if (modesOnly && !segs.length) return;
-  var title = modesOnly || up || tvOnly ? '' : 'Receiver not responding';
+  var title = up || tvOnly ? '' : 'Receiver not responding';
   var volIdx = by.volume ? segs.indexOf(by.volume) : -1; // lets the app keep this line current when the volume changes while the bar is up
   var params = { info: { title: title, segs: segs, showMs: infoShowMs, fontFamily: shared.INFO_TYPEFACES[infoTypeface].family, layout: infoLayout, volIdx: volIdx, volLabel: shared.ROW_LABELS.volume }, corner: corner, volFontSize: volFontSize, infoFontSize: infoFontSize };
   log('info bar: ' + [title].concat(segs).filter(function (x) { return !!x; }).join(' | '));
@@ -681,7 +676,7 @@ var setupHandler = require('./setup.js')({
     inputs[pioneer.input] = 'Shield';
     if (currentPioneer && !inputs[currentPioneer.input]) inputs[currentPioneer.input] = 'Input ' + currentPioneer.input;
     return { config: pioneerSettings, inputs: inputs, tvInputs: pioneerRules.tvInputs,
-      audioChoices: pioneerRules.audioChoices, modes: pioneerProtocol.modes };
+      audioChoices: pioneerRules.audioChoices, modes: pioneerProtocol.modes, defaults: pioneerRules.defaults(pioneer.input) };
   },
   getPioneerState: function () {
     if (!pioneer || !currentPioneer || !ampReachable()) return null;
@@ -1043,7 +1038,8 @@ var modeChanges = require('./mode-changes.js')();
 var currentPioneer = null;
 var pioneerController = pioneerRules.create();
 var pioneerModeInFlight = false, tvPower = null;
-var pioneerInFlight = false, pioneerOnline = false, pioneerCodec = null;
+var pioneerInFlight = false, pioneerOnline = false;
+var verifiedPlexAudio = null;
 
 function pioneerSpeakerText() {
   return pioneer && currentPioneer && ampReachable() ? currentPioneer.speakers.text : null;
@@ -1073,7 +1069,7 @@ function pollPioneer() {
     if (!pioneerOnline) {
       currentPioneer = null;
       applyPioneerMode(error ? null : amp);
-      state.audio = state.program = pioneerCodec = null;
+      state.audio = state.program = null;
       state.volume = state.volumeText = null;
       state.mute = false;
       return;
@@ -1082,12 +1078,52 @@ function pollPioneer() {
     state.lastOk = state.updated = new Date();
     state.audio = amp.audio;
     state.program = [amp.mode, amp.playingMode !== amp.mode ? amp.playingMode : null].filter(Boolean).join(' · ') || null;
-    pioneerCodec = amp.codec;
     state.volume = amp.volume;
     state.volumeText = amp.volume === null ? null : amp.volume.toFixed(1) + ' dB';
     state.mute = amp.mute;
     applyPioneerMode(amp);
   });
+}
+
+function compactAudio(amp) {
+  if (!amp.codec) return null;
+  var codec = amp.codec;
+  var badge = /^Dolby Atmos/.test(codec) ? 'Atmos' :
+    (/^DTS-HD/.test(codec) ? 'DTS-HD' : (codec === 'PCM' && amp.audioGroup === 'stereo' ?
+      (amp.speakers.inputLayout === '1.0' ? 'Mono' : 'Stereo') : codec));
+  var input = amp.speakers.inputLayout, output = amp.speakers.outputLayout;
+  return { badge: badge, layout: input && output && input !== output ? input + ' → ' + output : (output || input || ''),
+    codec: codec };
+}
+
+function launchPioneerChanges(changes) {
+  var audio = changes[1], video = changes[0], rows = [];
+  var showCodec = hiddenRows.indexOf('audio') < 0;
+  var showLayout = hiddenRows.indexOf('speakers') < 0;
+  if (audio && (showCodec || showLayout)) {
+    var before = JSON.parse(audio.before), after = JSON.parse(audio.after);
+    var from = [showCodec ? before.badge : '', showLayout ? before.layout : ''].filter(Boolean).join(' ');
+    var badge = showCodec ? after.badge : '';
+    var layout = showLayout ? after.layout : '';
+    var current = [badge, layout].filter(Boolean).join(' ');
+    if (current && (showCodec || from !== current)) {
+      var detail = '';
+      if (showCodec && badge === 'Atmos') detail = after.codec.replace(/^Dolby Atmos(?: over )?/, '');
+      if (showCodec && after.codec === 'PCM' && verifiedPlexAudio && verifiedPlexAudio.source === state.source &&
+          Date.now() - verifiedPlexAudio.at < 8000 && verifiedPlexAudio.codec === 'flac') detail = 'FLAC source';
+      rows.push({ before: from !== current ? from : '', badge: badge, value: layout, detail: detail });
+    }
+  }
+  if (video && hiddenRows.indexOf('video') < 0) {
+    rows.push({ value: video.after.replace(/^3840×2160p?/, '4K').replace(/^1920×1080p/, '1080p') });
+  }
+  if (!rows.length) return;
+  var segs = rows.map(function (row) {
+    return [row.before ? row.before + ' →' : '', row.badge, row.value, row.detail].filter(Boolean).join(' ');
+  });
+  log('compact info bar: ' + segs.join(' | '));
+  launch({ info: { compact: rows, segs: segs, showMs: infoShowMs,
+    fontFamily: shared.INFO_TYPEFACES[infoTypeface].family }, corner: corner, infoFontSize: infoFontSize });
 }
 
 function checkShieldModes() {
@@ -1105,10 +1141,10 @@ function checkShieldModes() {
     return;
   }
   if (onShield && amp && currentPioneer.input !== pioneer.input) return;
-  var speakers = amp && currentPioneer.speakers;
-  var speakerKey = speakers && speakers.outputLayout ? speakers.text : null;
-  var changed = modeChanges.sample([state.video, amp && pioneerCodec, amp && state.program, speakerKey]);
-  if (changed && autoInfo) launchInfo(false, !tvPinned);
+  var audio = amp && compactAudio(currentPioneer);
+  var changed = modeChanges.sample([state.video, audio && JSON.stringify(audio), amp && state.program]);
+  if (changed && tvPinned) launchInfo(false);
+  else if (changed && autoInfo) launchPioneerChanges(modeChanges.changes());
 }
 
 // ---------- Plex Media Server session details (source codec / channels / bitrate) ----------
@@ -1161,7 +1197,7 @@ function plexSummary(md) {
   var decision = !tc ? 'Direct Play' :
     (tc.videoDecision === 'transcode' || tc.audioDecision === 'transcode') ? 'Transcode' : 'Direct Stream';
   bits.push(decision);
-  return { text: 'Plex: ' + bits.join(' · '), key: [md.ratingKey, a && a.id, decision].join('|') };
+  return { text: 'Plex: ' + bits.join(' · '), codec: a && String(a.codec || '').toLowerCase(), key: [md.ratingKey, a && a.id, decision].join('|') };
 }
 
 function pickSession(list, cfg) {
@@ -1177,7 +1213,7 @@ function pickSession(list, cfg) {
 }
 
 function clearPlex() {
-  state.plex = null; plexKey = null;
+  state.plex = null; plexKey = null; verifiedPlexAudio = null;
   if (state.plexApp) { state.plexApp = null; if (profiles) profiles.onPlexApp(); }
 }
 
@@ -1197,6 +1233,8 @@ function fetchPlex() {
     if (!md) { clearPlex(); return; }
     var sum = plexSummary(md);
     state.plex = sum.text;
+    verifiedPlexAudio = pioneer && cfg.player_ip && state.source === pioneer.tvInput && (md.Player || {}).state === 'playing' ?
+      { codec: sum.codec, source: state.source, at: Date.now() } : null;
     var product = ((md.Player || {}).product || '').slice(0, 40) || null;
     if (product !== state.plexApp) { state.plexApp = product; if (profiles) profiles.onPlexApp(); }
     if (sum.key !== plexKey) { plexKey = sum.key; scheduleInfo(sum.text); }

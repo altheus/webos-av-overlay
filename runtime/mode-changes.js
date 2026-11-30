@@ -5,25 +5,27 @@
 module.exports = function modeChanges() {
   var previous = [];
   var shown = [];
+  var changes = [];
 
   function reset() {
     previous = [];
     shown = [];
+    changes = [];
   }
 
   function sample(values) {
+    changes = [];
     var settling = values.some(function (value, i) { return value && value !== previous[i]; });
     previous = values;
     if (settling) return false;
 
-    var changed = false;
     values.forEach(function (value, i) {
       if (!value) return;
-      if (shown[i] && shown[i] !== value) changed = true;
+      if (shown[i] && shown[i] !== value) changes[i] = { before: shown[i], after: value };
       shown[i] = value;
     });
-    return changed;
+    return changes.length > 0;
   }
 
-  return { reset: reset, sample: sample };
+  return { reset: reset, sample: sample, changes: function () { return changes; } };
 };

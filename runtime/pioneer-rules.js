@@ -13,6 +13,15 @@ var inputs = {
 var tvInputs = ['', 'HDMI 1', 'HDMI 2', 'HDMI 3', 'HDMI 4', 'Live TV', 'LG TV apps'];
 var audioChoices = ['any', 'stereo', 'surround'].concat(protocol.codecs.map(function (codec) { return 'codec:' + codec; }));
 
+function defaults(shieldInput) {
+  return [
+    { label: 'Shield stereo', input: shieldInput, tvInput: '', audio: 'stereo', mode: '0010' },
+    { label: 'Surround and Atmos', input: '*', tvInput: '', audio: 'surround', mode: '0006' },
+    { label: 'Xbox', input: '06', tvInput: 'HDMI 3', audio: 'any', mode: '0006' },
+    { label: 'Other stereo', input: '*', tvInput: '', audio: 'stereo', mode: '0003' }
+  ];
+}
+
 function validate(config) {
   if (!config || typeof config.enabled !== 'boolean' || !Array.isArray(config.rules) || config.rules.length > 50) {
     return { error: 'Invalid Pioneer listening mode settings' };
@@ -25,10 +34,14 @@ function validate(config) {
         !Object.prototype.hasOwnProperty.call(protocol.modes, rule.mode)) {
       return { error: 'Choose an input, audio condition and listening mode for rule ' + (i + 1) };
     }
-    var key = JSON.stringify([rule.input, rule.tvInput, rule.audio]);
-    if (seen.has(key)) return { error: 'Rules cannot share the same inputs and audio condition' };
+    var layout = rule.layout === undefined ? '' : rule.layout;
+    if (typeof layout !== 'string' || (layout && !/^[0-9]\.[01](?:\.[1-9])?$/.test(layout))) {
+      return { error: 'Use a channel layout such as 2.0, 5.1 or 7.1.2 for rule ' + (i + 1) };
+    }
+    var key = JSON.stringify([rule.input, rule.tvInput, rule.audio, layout]);
+    if (seen.has(key)) return { error: 'Rules cannot share the same inputs, audio condition and channel layout' };
     seen.add(key);
-    rules.push({ input: rule.input, tvInput: rule.tvInput, audio: rule.audio, mode: rule.mode });
+    rules.push({ input: rule.input, tvInput: rule.tvInput, audio: rule.audio, layout: layout, mode: rule.mode });
   }
   return { value: { enabled: config.enabled, rules: rules } };
 }
@@ -39,7 +52,8 @@ function matchingRule(rules, amp, tvInput) {
     if (rule.input !== '*' && rule.input !== amp.input) return;
     if (rule.tvInput && rule.tvInput !== tvInput) return;
     if (rule.audio !== 'any' && rule.audio !== amp.audioGroup && rule.audio !== 'codec:' + amp.codec) return;
-    var rank = (rule.tvInput ? 8 : 0) + (rule.input === '*' ? 0 : 4) +
+    if (rule.layout && (!amp.speakers || amp.speakers.inputLayout !== rule.layout)) return;
+    var rank = (rule.tvInput ? 16 : 0) + (rule.input === '*' ? 0 : 8) + (rule.layout ? 4 : 0) +
       (rule.audio.slice(0, 6) === 'codec:' ? 2 : (rule.audio === 'any' ? 0 : 1));
     if (rank > best) { best = rank; match = rule; }
   });
@@ -61,7 +75,7 @@ function create() {
     if (!rule && !amp.audioGroup) { candidate = null; return null; }
     var key = JSON.stringify([amp.input, rule]);
     if (!candidate || candidate.key !== key) candidate = { key: key, since: now, attempts: 0 };
-    var wait = rule && rule.audio !== 'any' ? (amp.audioGroup === 'stereo' ? 15000 : 3000) : 6000;
+    var wait = rule && (rule.audio !== 'any' || rule.layout) ? (amp.audioGroup === 'stereo' ? 15000 : 3000) : 6000;
     if (now - sourceAt < 6000 || now - candidate.since < wait || applied === key) return null;
     if (!rule || amp.modeCode === rule.mode) { applied = key; return null; }
     if (!amp.modeCode || candidate.attempts >= 2) return null;
@@ -72,4 +86,4 @@ function create() {
   return { observe: observe, reset: reset };
 }
 
-module.exports = { inputs: inputs, tvInputs: tvInputs, audioChoices: audioChoices, validate: validate, matchingRule: matchingRule, create: create };
+module.exports = { inputs: inputs, tvInputs: tvInputs, audioChoices: audioChoices, defaults: defaults, validate: validate, matchingRule: matchingRule, create: create };

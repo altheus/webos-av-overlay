@@ -12,7 +12,7 @@ var codecs = {
   '21': 'DTS-HD High Resolution', '22': 'DTS-HD High Resolution', '23': 'DTS-HD High Resolution',
   '24': 'DTS-HD High Resolution', '25': 'DTS-HD High Resolution', '26': 'DTS-HD High Resolution',
   '27': 'DTS-HD Master Audio', '28': 'DSD', '29': 'Dolby Atmos',
-  '30': 'Dolby Atmos over Dolby Digital Plus', '31': 'Dolby Atmos over Dolby TrueHD'
+  '30': 'Dolby Atmos over Dolby Digital Plus', '31': 'Dolby Atmos over Dolby TrueHD', '68': 'FLAC'
 };
 var rates = {
   '00': '32 kHz', '01': '44.1 kHz', '02': '48 kHz', '03': '88.2 kHz',

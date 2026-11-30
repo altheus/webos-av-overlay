@@ -94,7 +94,7 @@ module.exports = function createSetup(ctx) {
       'p{margin:0 0 14px;color:#8b8b93;font-size:14px}label{display:block;margin:12px 0 4px;color:#c8c8ce;font-size:14px}' +
       'input[type=text],input[type=password],input[type=number],select{width:100%;box-sizing:border-box;padding:10px 12px;font:inherit;color:#fff;background:#1b1b20;border:1px solid #3a3a42;border-radius:10px}' +
       '.row{display:flex;gap:10px}.row>div{flex:1}.row>div.narrow{flex:0 0 110px}.check{display:flex;align-items:center;gap:8px;margin:12px 0;color:#c8c8ce}' +
-      '.pioneer-rule>div{flex:1;min-width:0}.pioneer-rule{align-items:end}' +
+      '.pioneer-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 12px}.pioneer-grid>div{min-width:0}.pioneer-grid label{margin-top:6px}.pioneer-rule{padding:4px 0 8px}.pioneer-rule summary{font-size:16px}.pioneer-rule nav{margin-top:12px}.pioneer-help{margin-top:8px}@media(max-width:460px){.pioneer-grid{grid-template-columns:minmax(0,1fr)}}' +
       '.filters{display:flex;flex-wrap:wrap;gap:6px 18px;margin:6px 0 8px}.filters label{display:flex;align-items:center;gap:6px;margin:0;font-size:14px}.rule{display:flex;gap:8px;margin:8px 0;align-items:center}.rule .appwrap{flex:1.3;display:flex;flex-direction:column;gap:6px;min-width:0}.rule .appwrap select,.rule .appwrap input{width:100%}.rule select{flex:1}.rule button{flex:0 0 auto}' +
       'nav{margin-top:22px;display:flex;gap:10px;flex-wrap:wrap}button,a.btn{font:inherit;color:#fff;text-decoration:none;background:#2a2a31;border:1px solid #3a3a42;padding:9px 14px;border-radius:10px;cursor:pointer}' +
       'button.primary{background:#2f5d3f;border-color:#3f7255}button:hover,a.btn:hover{filter:brightness(1.15)}#msg{margin-top:16px;min-height:22px;font-size:14px}.ok{color:#9fe0b6}.bad{color:#ffaaaa}' +
@@ -155,8 +155,11 @@ module.exports = function createSetup(ctx) {
       '</details>' +
       (s.pioneer ? '<details open><summary>' + ico('chev') + ico('sound') + 'Pioneer listening modes</summary>' +
         '<div class="check"><input id="pioneerEnabled" type="checkbox"><label for="pioneerEnabled" style="margin:0">Switch listening modes automatically</label></div>' +
-        '<p>Choose a receiver input and, if needed, a TV input or audio format. A rule for a specific TV input takes priority, followed by receiver input and audio format.</p>' +
-        '<div id="pioneerRules"></div><nav><button id="addPioneerRule">Add rule</button></nav><p id="pioneerNow" style="margin-top:14px"></p></details>' : '') +
+        '<div id="pioneerDefaults" class="pioneer-grid"></div><nav><button id="recommendPioneer">Use recommended modes</button></nav>' +
+        '<p id="pioneerNow" class="pioneer-help"></p>' +
+        '<details><summary>' + ico('chev') + 'Individual overrides</summary>' +
+        '<p>Match the TV input first, then receiver input, exact input layout, and codec or audio group. An exact layout only matches when the Pioneer reports it.</p>' +
+        '<div id="pioneerRules"></div><nav><button id="addPioneerRule">Add override</button></nav></details></details>' : '') +
       '<details' + (s.pioneer ? ' hidden' : '') + '><summary>' + ico('chev') + ico('sound') + 'Sound program per app (Yamaha)</summary>' +
       '<p>Choose the receiver sound program for each app or input. LG apps (installed on this TV), Live TV and HDMI inputs are detected on the TV; Apple TV apps are sent by Home Assistant (see docs/HOME-ASSISTANT.md). A rule picked as an LG app only applies to the LG app, and one picked as an Apple TV app only to the Apple TV, so the two Netflix entries can differ. The receiver is only changed while it is on the input below.</p>' +
       '<div class="check"><input id="sEnabled" type="checkbox"><label for="sEnabled" style="margin:0">Switch the sound program automatically</label></div>' +
@@ -220,18 +223,30 @@ module.exports = function createSetup(ctx) {
       'function collect(){var rules=[];Array.prototype.forEach.call($("rules").children,function(d){var k=d.children;' +
       'var sel=k[0].children[0],txt=k[0].children[1],kind="any",name;if(sel.value==="__other"){name=txt.value}else{var i=sel.value.indexOf("|");kind=sel.value.slice(0,i);name=sel.value.slice(i+1)}rules.push({app:name.trim(),kind:kind,program:k[1].value,decoder:k[2].value})});' +
       'return{enabled:$("sEnabled").checked,tvInput:$("sTv").value,appInput:$("sAppIn").value,default:{program:$("dProg").value,decoder:$("dDec").value},rules:rules}}' +
-      'function pioneerSelect(label, values, current){var wrap=document.createElement("div"),l=document.createElement("label"),sel=document.createElement("select");' +
+      'function pioneerSelect(label,values,current){var wrap=document.createElement("div"),l=document.createElement("label"),sel=document.createElement("select");' +
       'l.textContent=label;values.forEach(function(v){opt(sel,v[0],v[1],current)});l.appendChild(sel);wrap.appendChild(l);return wrap}' +
-      'function addPioneerRule(rule){var p=D.pioneer,row=document.createElement("div");row.className="rule pioneer-rule";' +
+      'var pioneerDefaults=[];' +
+      'function pioneerModes(empty){var p=D.pioneer;return [["",empty]].concat(Object.keys(p.modes).map(function(k){return [k,p.modes[k]]}))}' +
+      'function addPioneerRule(rule){var p=D.pioneer,row=document.createElement("details"),summary=document.createElement("summary"),grid=document.createElement("div");' +
+      'row.className="pioneer-rule";grid.className="pioneer-grid";row.appendChild(summary);row.appendChild(grid);' +
       'var inputs=[["*","Any receiver input"]].concat(Object.keys(p.inputs).map(function(k){return [k,p.inputs[k]]}));' +
       'if(rule.input&&rule.input!=="*"&&!p.inputs[rule.input])inputs.push([rule.input,"Input "+rule.input]);' +
-      'row.appendChild(pioneerSelect("Receiver input",inputs,rule.input));' +
-      'row.appendChild(pioneerSelect("TV input",p.tvInputs.map(function(v){return [v,v||"Any TV input"]}),rule.tvInput));' +
-      'row.appendChild(pioneerSelect("Audio",p.audioChoices.map(function(v){var labels={any:"Any audio",stereo:"Stereo or mono",surround:"Surround"};return [v,labels[v]||v.slice(6)]}),rule.audio));' +
-      'row.appendChild(pioneerSelect("Listening mode",[["","Choose a mode"]].concat(Object.keys(p.modes).map(function(k){return [k,p.modes[k]]})),rule.mode));' +
-      'var remove=document.createElement("button");remove.textContent="Remove";remove.onclick=function(){row.remove()};row.appendChild(remove);$("pioneerRules").appendChild(row)}' +
-      'function collectPioneer(){var rules=Array.prototype.map.call($("pioneerRules").children,function(row){var s=row.querySelectorAll("select");return {input:s[0].value,tvInput:s[1].value,audio:s[2].value,mode:s[3].value}});return {enabled:$("pioneerEnabled").checked,rules:rules}}' +
-      'if(D.pioneer){$("pioneerEnabled").checked=D.pioneer.config.enabled;D.pioneer.config.rules.forEach(addPioneerRule);$("addPioneerRule").onclick=function(){addPioneerRule({})}}' +
+      'grid.appendChild(pioneerSelect("Receiver input",inputs,rule.input));' +
+      'grid.appendChild(pioneerSelect("TV input",p.tvInputs.map(function(v){return [v,v||"Any TV input"]}),rule.tvInput));' +
+      'grid.appendChild(pioneerSelect("Audio",p.audioChoices.map(function(v){var labels={any:"Any audio",stereo:"Stereo or mono",surround:"Surround"};return [v,labels[v]||v.slice(6)]}),rule.audio));' +
+      'grid.appendChild(pioneerSelect("Listening mode",pioneerModes("Choose a mode"),rule.mode));' +
+      'var label=document.createElement("label"),layout=document.createElement("input");label.textContent="Exact input layout (optional)";layout.type="text";layout.placeholder="Any layout";layout.maxLength=5;layout.value=rule.layout||"";label.appendChild(layout);grid.appendChild(label);' +
+      'var actions=document.createElement("nav"),remove=document.createElement("button");remove.textContent="Remove override";remove.onclick=function(){row.remove()};actions.appendChild(remove);row.appendChild(actions);' +
+      'function caption(){var s=row.querySelectorAll("select");summary.textContent=[s[0].options[s[0].selectedIndex].textContent,s[1].value, s[2].value==="any"?"":s[2].options[s[2].selectedIndex].textContent,layout.value,p.modes[s[3].value]].filter(Boolean).join(" · ")}' +
+      'grid.onchange=caption;caption();$("pioneerRules").appendChild(row);if(!rule.mode){row.open=true;grid.querySelector("select").focus()}}' +
+      'function collectPioneer(){var rules=pioneerDefaults.filter(function(item){return item.select.value}).map(function(item){var r=item.rule;return {input:r.input,tvInput:r.tvInput,audio:r.audio,mode:item.select.value}});' +
+      'Array.prototype.forEach.call($("pioneerRules").children,function(row){var s=row.querySelectorAll("select");rules.push({input:s[0].value,tvInput:s[1].value,audio:s[2].value,mode:s[3].value,layout:row.querySelector("input").value.trim()})});return {enabled:$("pioneerEnabled").checked,rules:rules}}' +
+      'if(D.pioneer){var p=D.pioneer,individual=p.config.rules.slice();$("pioneerEnabled").checked=p.config.enabled;' +
+      'p.defaults.forEach(function(slot){var index=individual.findIndex(function(r){return !r.layout&&r.input===slot.input&&r.tvInput===slot.tvInput&&r.audio===slot.audio});' +
+      'var found=index>=0?individual.splice(index,1)[0]:null;var control=pioneerSelect(slot.label,pioneerModes("Leave unchanged"),found?found.mode:"");' +
+      '$("pioneerDefaults").appendChild(control);pioneerDefaults.push({rule:slot,select:control.querySelector("select")})});' +
+      'individual.forEach(addPioneerRule);$("addPioneerRule").onclick=function(){addPioneerRule({})};' +
+      '$("recommendPioneer").onclick=function(){pioneerDefaults.forEach(function(item){item.select.value=item.rule.mode});say("Recommended modes selected. Save to apply.",true)}}' +
       'function body(){var b={ampHost:$("ampHost").value.trim(),ampPort:$("ampPort").value,plexUrl:$("plexUrl").value.trim(),plexToken:$("plexToken").value,' +
       'plexPlayer:$("plexPlayer").value.trim(),jellyfinUrl:$("jellyfinUrl").value.trim(),jellyfinApiKey:$("jellyfinApiKey").value,' +
       'jellyfinDevice:$("jellyfinDevice").value.trim(),autoInfo:$("autoInfo").checked,tvAudio:$("tvAudio").checked,corner:$("corner").value,volumeDisplay:$("volMode").value,' +

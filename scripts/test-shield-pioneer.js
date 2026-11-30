@@ -11,6 +11,7 @@ assert.strictEqual(modes.sample(['SDR', 'PCM', 'Stereo']), false);
 assert.strictEqual(modes.sample(['Dolby Vision', 'PCM', 'Stereo']), false);
 assert.strictEqual(modes.sample(['Dolby Vision', 'TrueHD', 'Auto Surround']), false);
 assert.strictEqual(modes.sample(['Dolby Vision', 'TrueHD', 'Auto Surround']), true);
+assert.deepStrictEqual(modes.changes()[1], { before: 'PCM', after: 'TrueHD' });
 assert.strictEqual(modes.sample(['Dolby Vision', 'TrueHD', 'Auto Surround']), false);
 assert.strictEqual(modes.sample(['Dolby Vision', null, null]), false);
 assert.strictEqual(modes.sample(['Dolby Vision', 'TrueHD', 'Auto Surround']), false);
@@ -116,3 +117,21 @@ assert.strictEqual(controller.observe(config, surround, 'HDMI 1', 18000), null);
 assert.strictEqual(controller.observe(config, surround, 'HDMI 1', 21000), '0007');
 assert.strictEqual(controller.observe(config, surround, 'HDMI 1', 23000), '0007');
 assert.strictEqual(controller.observe(config, surround, 'HDMI 1', 25000), null);
+
+var exact = rules.validate({ enabled: true, rules: [
+  { input: '25', tvInput: '', audio: 'codec:PCM', mode: '0010' },
+  { input: '25', tvInput: '', audio: 'codec:PCM', layout: '2.0', mode: '0007' },
+  { input: '25', tvInput: '', audio: 'codec:PCM', layout: '5.1', mode: '0006' }
+] }).value;
+assert.strictEqual(exact.rules[0].layout, '');
+assert.strictEqual(rules.matchingRule(exact.rules, Object.assign({}, stereo, {
+  speakers: { inputLayout: '2.0', outputLayout: '7.0.2' }
+}), 'HDMI 1').mode, '0007');
+assert.strictEqual(rules.matchingRule(exact.rules, Object.assign({}, stereo, {
+  speakers: { inputLayout: '5.1', outputLayout: '7.0.2' }
+}), 'HDMI 1').mode, '0006');
+assert.strictEqual(rules.matchingRule(exact.rules, Object.assign({}, stereo, {
+  speakers: { inputLayout: null, outputLayout: '2.0' }
+}), 'HDMI 1').mode, '0010');
+assert(rules.validate({ enabled: true, rules: [exact.rules[1], exact.rules[1]] }).error);
+assert(rules.validate({ enabled: true, rules: [Object.assign({}, exact.rules[1], {layout:'Atmos'})] }).error);

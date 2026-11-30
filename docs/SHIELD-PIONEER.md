@@ -43,7 +43,7 @@ The Pioneer client reads main-zone status and can select a listening mode when a
 
 ## Pioneer listening modes and speaker output
 
-Open **Pioneer listening modes** in Setup. Pick a receiver input, an optional TV input, an optional audio condition and the listening mode to use. A TV-specific match takes precedence, then a receiver-specific match, then an exact codec or a stereo/surround match. After an input change, the watcher waits for it to settle. A stereo rule waits 15 seconds to ride out brief HDMI audio dropouts. The watcher applies a rule on a qualifying change and lets a manual selection stand until the next change.
+Open **Pioneer listening modes** in Setup. The top controls cover Shield stereo, surround and Atmos, Xbox, and other stereo inputs. **Use recommended modes** fills those controls and applies when you save. Under **Individual overrides**, pick a receiver input, an optional TV input, audio codec or group, and an optional exact incoming channel layout such as 2.0 or 5.1. A TV-specific match takes precedence, then a receiver-specific match, an exact layout, and an exact codec or audio group. A missing input layout cannot satisfy an exact rule. After an input change, the watcher waits for it to settle. A stereo rule waits 15 seconds to ride out brief HDMI audio dropouts. The watcher applies a rule on a qualifying change and lets a manual selection stand until the next change.
 
 The SC-LX59 automatically chooses stereo or multichannel playback in **Auto Surround**. **Front Stage Surround Advance** creates a virtual surround image with the front left and right speakers and the subwoofer. The display reports the selected listening mode, the playback mode when recognised, the incoming codec, and the live main-zone output channels. An Atmos input label does not establish whether any height outputs are used. The channel row shows input → output, for example 5.1 → 7.0.2. It counts ear-level, low-frequency and height channels from the receiver’s flags. When the receiver omits the input layout, the overlay shows “Atmos” if the codec is Dolby Atmos. Other unreported input layouts appear as “Input layout unknown”.
 
@@ -52,3 +52,7 @@ For these details see sections **Listening to your system**, **Switching the spe
 The receiver reports its playback mode separately from the selected mode. Playback mode codes are described in the [openHAB Pioneer binding](https://www.openhab.org/addons/bindings/pioneeravr/#playing-listening-modes).
 
 The watcher applies rules while the TV is active. If another controller handles listening modes while the TV is off, give the two controllers separate power-state conditions.
+
+## Compact automatic popup
+
+The automatic popup shows only the stable audio or video values that changed. Audio changes use a format badge and channel layout, with the previous format when available. A video change shows picture format, resolution and frame rate. The pinned display and the status page show the receiver’s reported listening mode and other diagnostics. FLAC source labels from Plex require an explicit player address in Plex settings.

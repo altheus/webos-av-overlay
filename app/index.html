@@ -11,6 +11,12 @@
 #info[data-pos="bottom-right"]{left:auto;right:48px}#info[data-pos="bottom-center"]{left:50%;right:auto;transform:translate(-50%,14px)}#info[data-pos="bottom-center"].show{transform:translate(-50%,0)}
 #info[data-pos="middle-left"],#info[data-pos="middle-right"]{top:50%;transform:translateY(calc(-50% - 14px))}#info[data-pos="middle-left"].show,#info[data-pos="middle-right"].show{transform:translateY(-50%)}
 #info[data-pos="middle-right"]{left:auto;right:48px}
+#info.compact{max-width:calc(100% - 96px);white-space:normal}
+.compact-row{display:flex;flex-wrap:wrap;align-items:baseline;color:#f5f6f8;font-size:1.14em;font-weight:600;font-variant-numeric:tabular-nums}
+.compact-row>span+span{margin-inline-start:.48em}
+.compact-row+.compact-row{margin-top:.3em}
+.compact-before,.compact-detail{color:#c7cbd0;font-size:.73em;font-weight:400}
+.compact-badge{border:1px solid #87919b;border-radius:.32em;padding:.12em .46em;font-size:.66em;font-weight:700;text-transform:uppercase;letter-spacing:.045em}
 #info.banner #info-title{display:inline;margin-bottom:0}#info.banner .seg{display:inline}#info.banner .sep{display:inline}#info.banner #info-title:empty+.seg .sep{display:none}
 </style></head><body>
 <main id="setup"><div class="panel"><div class="mark"></div><h1>eARC Volume Overlay</h1><p class="description">Shows the soundbar or receiver's numeric volume in the bottom-right corner whenever it changes.</p><div id="status">Checking status…</div><div class="buttons"><button id="enable">Enable</button><button id="disable">Disable</button><button id="test">Test overlay</button></div><p class="note">Requires a rooted TV and Homebrew Channel. Disable the overlay here before uninstalling the app.</p></div></main>
@@ -38,7 +44,22 @@ function showOverlay(input,preview){var p=paramsOf(input),n=Number(p.volume);if(
 function applyInfoTypeface(settings) {
   info.style.fontFamily = settings && typeof settings.fontFamily === 'string' ? settings.fontFamily : '';
 }
-var infoVol=null;function showInfo(input,preview){var p=paramsOf(input);applyInfoTypeface(p.info);info.setAttribute('data-pos',p.corner||'top-left');var layout=(p.info&&p.info.layout)||'stack';var showMs=(p.info&&typeof p.info.showMs==='number'&&p.info.showMs>=500)?p.info.showMs:3000;var d=p.info||{},segs=(d.segs||(d.rows||[]).map(function(r){return r[1]})).filter(function(x){return !!x});infoVol=(typeof d.volIdx==='number'&&d.volIdx>=0&&d.volIdx<segs.length)?{idx:d.volIdx,label:typeof d.volLabel==='string'?d.volLabel:'Volume'}:null;while(infoLine.firstChild)infoLine.removeChild(infoLine.firstChild);var t=document.createElement('span');t.id='info-title';t.textContent=d.title||'';infoLine.appendChild(t);segs.forEach(function(x){var e=document.createElement('span'),sp=document.createElement('span');e.className='seg';sp.className='sep';sp.textContent=' | ';e.appendChild(sp);e.appendChild(document.createTextNode(x));infoLine.appendChild(e)});reveal('info',info);if(layout==='banner')info.classList.add('banner');else info.classList.remove('banner');if(layout!=='banner'){window.setTimeout(function(){var kids=infoLine.children;for(var i=1;i<kids.length;i++){var sp=kids[i].firstChild;if(sp&&sp.className==='sep')sp.style.display=kids[i].offsetTop>kids[i-1].offsetTop+4?'none':''}},30)}else{Array.prototype.forEach.call(infoLine.querySelectorAll('.sep'),function(sp){sp.style.display=''})}if(pinned){if(timers.info)window.clearTimeout(timers.info)}else hideLater('info',info,showMs,preview)}
+function renderCompact(rows) {
+  rows.forEach(function (row) {
+    var line = document.createElement('div');
+    line.className = 'compact-row';
+    [[row.before && row.before + ' →', 'before'], [row.badge, 'badge'], [row.value, 'value'], [row.detail, 'detail']].forEach(function (item) {
+      if (!item[0]) return;
+      var text = document.createElement('span');
+      text.className = 'compact-' + item[1];
+      text.textContent = item[0];
+      line.appendChild(text);
+    });
+    infoLine.appendChild(line);
+  });
+}
+
+var infoVol=null;function showInfo(input,preview){var p=paramsOf(input);applyInfoTypeface(p.info);info.setAttribute('data-pos',p.corner||'top-left');var layout=(p.info&&p.info.layout)||'stack';var showMs=(p.info&&typeof p.info.showMs==='number'&&p.info.showMs>=500)?p.info.showMs:3000;var d=p.info||{},segs=(d.segs||(d.rows||[]).map(function(r){return r[1]})).filter(function(x){return !!x});infoVol=(typeof d.volIdx==='number'&&d.volIdx>=0&&d.volIdx<segs.length)?{idx:d.volIdx,label:typeof d.volLabel==='string'?d.volLabel:'Volume'}:null;while(infoLine.firstChild)infoLine.removeChild(infoLine.firstChild);var t=document.createElement('span');t.id='info-title';t.textContent=d.title||'';infoLine.appendChild(t);if(d.compact){renderCompact(d.compact)}else segs.forEach(function(x){var e=document.createElement('span'),sp=document.createElement('span');e.className='seg';sp.className='sep';sp.textContent=' | ';e.appendChild(sp);e.appendChild(document.createTextNode(x));infoLine.appendChild(e)});reveal('info',info);if(d.compact)info.classList.add('compact');if(layout==='banner')info.classList.add('banner');else info.classList.remove('banner');if(layout!=='banner'){window.setTimeout(function(){var kids=infoLine.children;for(var i=1;i<kids.length;i++){var sp=kids[i].firstChild;if(sp&&sp.className==='sep')sp.style.display=kids[i].offsetTop>kids[i-1].offsetTop+4?'none':''}},30)}else{Array.prototype.forEach.call(infoLine.querySelectorAll('.sep'),function(sp){sp.style.display=''})}if(pinned){if(timers.info)window.clearTimeout(timers.info)}else hideLater('info',info,showMs,preview)}
 function goIdle(){document.body.className='';try{window.close()}catch(e){}}
 function report(v){try{var r=new XMLHttpRequest();r.open('GET',watcherBase+'/tv/pinstate?v='+v,true);r.timeout=2000;r.send()}catch(e){}}
 function unpin(){pinned=false;report(0);if(timers.info)window.clearTimeout(timers.info);info.className='';visible.info=false;window.setTimeout(function(){if(!visible.vol&&!visible.info)goIdle()},300)}
