@@ -61,7 +61,7 @@ the receiver's volume and mute state, the sound program, the audio format actual
 - **Mute stays muted**: switching the TV between Live TV and an HDMI input makes the TV re-sync its own (unmuted)
   state to the receiver over eARC; the watcher notices and mutes the receiver again.
 - **Info bar** with the sound program, volume, source, audio format, Plex or Jellyfin stream details (optional),
-  amp processing, video format/HDR and colour. Every line starts with its name ("Video: ..."). It appears when
+  amp processing, video format/HDR and colour. The sound program, receiver audio and video appear as plain values. The bar appears when
   something changes (switchable), on demand, or pinned on screen. A volume change only shows the volume popup; the
   bar's Volume line is updated in place while the bar is up.
 - **Audio (TV)** (optional, off by default): what the TV itself sees on its input, with or without a receiver. On an

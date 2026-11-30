@@ -294,7 +294,11 @@ setInterval(reachTick, 1000);
 function orderedKeys() { // every row key, in the order set on /status (keys it does not mention keep their default order, after the others)
   return rowOrder.concat(ROW_KEYS.filter(function (k) { return rowOrder.indexOf(k) < 0; }));
 }
-function lab(k, text) { return text && hiddenRows.indexOf(k) < 0 ? shared.ROW_LABELS[k] + ': ' + text : null; } // one bar line: "Video: 3840x2160p ...", or null when empty or hidden
+var UNLABELLED_OVERLAY_ROWS = ['program', 'audio', 'video'];
+function overlayLine(key, value) {
+  if (!value || hiddenRows.indexOf(key) >= 0) return null;
+  return UNLABELLED_OVERLAY_ROWS.indexOf(key) >= 0 ? value : shared.ROW_LABELS[key] + ': ' + value;
+}
 function launchInfo(pin, modesOnly) {
   var al = appLabel();
   var up = ampReachable();
@@ -306,16 +310,16 @@ function launchInfo(pin, modesOnly) {
   var tvOnly = !receiverSet(); // no receiver set (for example a non-Yamaha setup): show what the TV, Plex and Jellyfin know, without receiver messages
   if (!up) {
     head = tvOnly ? [] : [lastSeenText()];
-    by = { source: lab('source', sourceLabel()), app: lab('app', al), tvaudio: lab('tvaudio', tva), plex: tvOnly ? lab('plex', plex) : null, jellyfin: tvOnly ? lab('jellyfin', jelly) : null,
-      video: lab('video', state.video), colour: lab('colour', state.colour) };
+    by = { source: overlayLine('source', sourceLabel()), app: overlayLine('app', al), tvaudio: overlayLine('tvaudio', tva), plex: tvOnly ? overlayLine('plex', plex) : null, jellyfin: tvOnly ? overlayLine('jellyfin', jelly) : null,
+      video: overlayLine('video', state.video), colour: overlayLine('colour', state.colour) };
   }
   else if (state.ampLocal) {
     head = [inputLabel(state.ampInput) ? 'Receiver input: ' + inputLabel(state.ampInput) : null, state.nowPlaying ? 'Now playing: ' + state.nowPlaying : null];
-    by = { program: lab('program', state.program), volume: lab('volume', vol), audio: lab('audio', state.audio), processing: lab('processing', state.processing) };
+    by = { program: overlayLine('program', state.program), volume: overlayLine('volume', vol), audio: overlayLine('audio', state.audio), processing: overlayLine('processing', state.processing) };
   } else {
     head = [];
-    by = { program: lab('program', state.program), volume: lab('volume', vol), source: lab('source', sourceLabel()), app: lab('app', al), audio: lab('audio', state.audio), tvaudio: lab('tvaudio', tva), plex: lab('plex', plex), jellyfin: lab('jellyfin', jelly),
-      processing: lab('processing', state.processing), video: lab('video', state.video), colour: lab('colour', state.colour) };
+    by = { program: overlayLine('program', state.program), volume: overlayLine('volume', vol), source: overlayLine('source', sourceLabel()), app: overlayLine('app', al), audio: overlayLine('audio', state.audio), tvaudio: overlayLine('tvaudio', tva), plex: overlayLine('plex', plex), jellyfin: overlayLine('jellyfin', jelly),
+      processing: overlayLine('processing', state.processing), video: overlayLine('video', state.video), colour: overlayLine('colour', state.colour) };
   }
   if (modesOnly) {
     head = [];
