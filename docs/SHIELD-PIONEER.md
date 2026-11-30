@@ -37,6 +37,6 @@ TV_HOST=root@tv EARC_NONINTERACTIVE=1 EARC_PIONEER_HOST=receiver \
   sh scripts/deploy.sh
 ```
 
-Open AV Overlay Settings on the TV or the watcher's status page on port 41101. Use **Auto info** to control automatic popups. **Show on TV** pins the full info bar for inspection. Fresh configurations display the automatic popup for three seconds. Saved timing preferences take precedence.
+Open AV Overlay Settings on the TV or the watcher's status page on port 41101. Use **Auto info** to control automatic popups. **Show on TV** pins the full info bar for inspection. Fresh configurations display the automatic popup for three seconds. Saved timing preferences take precedence. Under **Display**, use **Info bar typeface** to choose a face for the popup and the pinned info bar.
 
 The Pioneer client reads the main-zone status only. Codec and listening-mode labels come from distinct receiver replies. Unknown listening modes appear as their SR code. A DTS-HD Master Audio report stays labelled as such when the receiver's input status does not distinguish DTS:X.

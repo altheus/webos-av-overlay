@@ -47,6 +47,17 @@ var ROW_HELP = {
 };
 var CORNERS = ['top-left', 'top-center', 'top-right', 'middle-left', 'middle-right', 'bottom-left', 'bottom-center', 'bottom-right'];
 var FONT_SIZES = [75, 100, 125, 150];
+var INFO_TYPEFACES = Object.freeze({
+  default: { label: 'Default', family: '' },
+  'lg-smart-ui': { label: 'LG Smart UI', family: '"LG Smart UI", Arial, sans-serif' },
+  'museo-sans': { label: 'Museo Sans', family: '"Museo Sans", Arial, sans-serif' },
+  'droid-serif': { label: 'Droid Serif', family: '"Droid Serif", serif' },
+  'droid-sans-mono': { label: 'Droid Sans Mono', family: '"Droid Sans Mono", monospace' }
+});
+
+function isInfoTypeface(value) {
+  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(INFO_TYPEFACES, value);
+}
 
 // GET a URL and parse the body as JSON.  cb(err, json, statusCode); json is null when the body is not JSON.
 //   o.url              full URL (a string), or o.host/o.port/o.path/o.protocol
@@ -155,5 +166,5 @@ function writeFileAtomic(file, text) {
   fs.renameSync(tmp, file);
 }
 
-module.exports = { APP_VERSION: APP_VERSION, ROW_KEYS: ROW_KEYS, ROW_LABELS: ROW_LABELS, ROW_HELP: ROW_HELP, CORNERS: CORNERS, FONT_SIZES: FONT_SIZES, getJson: getJson, shq: shq, lunaJson: lunaJson,
+module.exports = { APP_VERSION: APP_VERSION, ROW_KEYS: ROW_KEYS, ROW_LABELS: ROW_LABELS, ROW_HELP: ROW_HELP, CORNERS: CORNERS, FONT_SIZES: FONT_SIZES, INFO_TYPEFACES: INFO_TYPEFACES, isInfoTypeface: isInfoTypeface, getJson: getJson, shq: shq, lunaJson: lunaJson,
   lunaSubscribe: lunaSubscribe, stopAllSubscriptions: stopAllSubscriptions, reapOrphanSubscriptions: reapOrphanSubscriptions, writeFileAtomic: writeFileAtomic };

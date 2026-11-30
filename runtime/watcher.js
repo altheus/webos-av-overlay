@@ -76,6 +76,7 @@ var rowOrder = [];         // row keys in the order chosen on /status (any missi
 var VOLUME_MODES = ['numeric', 'db'];
 var volumeDisplay = 'numeric'; // how the volume number is written: the receiver's numeric scale (0-97) or decibels
 var volFontSize = 100;   // volume number font size as % of base (82px)
+var infoTypeface = 'default';
 var infoFontSize = 100;  // info bar font size as % of base (24px rows, 27px title)
 var soundSettings = null; // per-app sound program rules (see profiles.js)
 var plexSettings = null; // {url, token, player_ip} from the settings file; falls back to the legacy PLEX_CONFIG file
@@ -101,6 +102,7 @@ try {
   if (Array.isArray(loaded.hiddenRows)) hiddenRows = loaded.hiddenRows.filter(function (r) { return ROW_KEYS.indexOf(r) >= 0; });
   if (Array.isArray(loaded.rowOrder)) rowOrder = loaded.rowOrder.filter(function (r, i, a) { return ROW_KEYS.indexOf(r) >= 0 && a.indexOf(r) === i; });
   if (typeof loaded.volFontSize === 'number' && loaded.volFontSize >= 50 && loaded.volFontSize <= 200) volFontSize = loaded.volFontSize;
+  if (shared.isInfoTypeface(loaded.infoTypeface)) infoTypeface = loaded.infoTypeface;
   if (typeof loaded.infoFontSize === 'number' && loaded.infoFontSize >= 50 && loaded.infoFontSize <= 200) infoFontSize = loaded.infoFontSize;
 } catch (e) {
   if (e.code !== 'ENOENT') { // unreadable or corrupt: keep a copy so the next save cannot destroy it
@@ -120,6 +122,7 @@ function saveSettings() {
     shared.writeFileAtomic(SETTINGS_FILE, JSON.stringify({ autoInfo: autoInfo, pinOnTv: tvPinned || undefined, tvAudio: tvAudio || undefined, corner: corner, volumeDisplay: volumeDisplay, ampHost: AMP_HOST, ampPort: AMP_PORT,
       infoShowMs: infoShowMs, infoDelayMs: infoDelayMs, infoLayout: infoLayout, hiddenRows: hiddenRows.length ? hiddenRows : undefined, rowOrder: rowOrder.length ? rowOrder : undefined,
       volFontSize: volFontSize !== 100 ? volFontSize : undefined, infoFontSize: infoFontSize !== 100 ? infoFontSize : undefined,
+      infoTypeface: infoTypeface !== 'default' ? infoTypeface : undefined,
       pioneer: pioneer || undefined, plex: plexSettings || undefined, jellyfin: jellyfinSettings || undefined, sound: soundSettings || undefined }, null, 1)); // 0600: may hold the Plex token / Jellyfin API key
   } catch (e) { log('settings save failed: ' + e.message); }
 }
@@ -322,7 +325,7 @@ function launchInfo(pin, modesOnly) {
   if (modesOnly && !segs.length) return;
   var title = modesOnly || up || tvOnly ? '' : 'Receiver not responding';
   var volIdx = by.volume ? segs.indexOf(by.volume) : -1; // lets the app keep this line current when the volume changes while the bar is up
-  var params = { info: { title: title, segs: segs, showMs: infoShowMs, layout: infoLayout, volIdx: volIdx, volLabel: shared.ROW_LABELS.volume }, corner: corner, volFontSize: volFontSize, infoFontSize: infoFontSize };
+  var params = { info: { title: title, segs: segs, showMs: infoShowMs, fontFamily: shared.INFO_TYPEFACES[infoTypeface].family, layout: infoLayout, volIdx: volIdx, volLabel: shared.ROW_LABELS.volume }, corner: corner, volFontSize: volFontSize, infoFontSize: infoFontSize };
   log('info bar: ' + [title].concat(segs).filter(function (x) { return !!x; }).join(' | '));
   if (pin) { params.pin = true; tvPinned = true; overlayLost = false; barFg = lastFg; }
   else if (tvPinned && overlayLost) return; // the Guide or another system screen closed the bar: do not pop up over it
@@ -462,7 +465,7 @@ function esc(t) {
 
 function snapshot() {
   var up = ampReachable();
-  return { version: shared.APP_VERSION, tvName: state.tvName, sourceLabel: sourceLabel(), reachable: up, receiverSet: receiverSet(), receiver: pioneer ? 'Pioneer' : (AMP_HOST ? 'Yamaha' : null), infoShowMs: infoShowMs, lastOk: state.lastOk ? state.lastOk.toISOString() : null, receiverNote: up ? null : lastSeenText(),
+  return { version: shared.APP_VERSION, tvName: state.tvName, sourceLabel: sourceLabel(), reachable: up, receiverSet: receiverSet(), receiver: pioneer ? 'Pioneer' : (AMP_HOST ? 'Yamaha' : null), infoShowMs: infoShowMs, infoTypeface: infoTypeface, lastOk: state.lastOk ? state.lastOk.toISOString() : null, receiverNote: up ? null : lastSeenText(),
     program: up ? state.program : null, volume: up ? state.volume : null, mute: state.mute, source: state.source, audio: up ? state.audio : null, tvAudio: tvAudio ? state.tvAudio : null,
     plex: state.plex, jellyfin: state.jellyfin, processing: up ? state.processing : null, video: state.video, colour: state.colour, pinned: tvPinned, autoInfo: autoInfo, volumeText: up ? state.volumeText : null, ampInput: up ? state.ampInput : null, ampLocal: up && state.ampLocal, nowPlaying: up ? state.nowPlaying : null, app: profiles ? profiles.current().key : null, appKind: profiles ? profiles.current().kind : null, appLabel: appLabel(),
     updated: state.updated ? state.updated.toISOString() : null };
@@ -609,6 +612,7 @@ function applySettings(v) {
   if (v.infoLayout !== undefined) infoLayout = v.infoLayout;
   if (v.hiddenRows !== undefined) hiddenRows = v.hiddenRows;
   if (typeof v.volFontSize === 'number' && v.volFontSize >= 50 && v.volFontSize <= 200) volFontSize = v.volFontSize;
+  if (shared.isInfoTypeface(v.infoTypeface)) infoTypeface = v.infoTypeface;
   if (typeof v.infoFontSize === 'number' && v.infoFontSize >= 50 && v.infoFontSize <= 200) infoFontSize = v.infoFontSize;
   if (v.sound) soundSettings = v.sound;
   if (newPlex) { plexSettings = newPlex; legacyPlex.at = 0; }
@@ -649,7 +653,7 @@ var setupHandler = require('./setup.js')({
       infoShowMs: infoShowMs, infoDelayMs: infoDelayMs, infoLayout: infoLayout, hiddenRows: hiddenRows,
       plexUrl: p ? p.url : '', plexPlayer: p && p.player_ip ? p.player_ip : '', plexTokenSet: !!p,
       jellyfinUrl: j ? j.url : '', jellyfinDevice: j && j.deviceName ? j.deviceName : '', jellyfinApiKeySet: !!j,
-      volFontSize: volFontSize, infoFontSize: infoFontSize };
+      volFontSize: volFontSize, infoFontSize: infoFontSize, infoTypeface: infoTypeface };
   },
   getPlexSecret: function () { return readPlexConfig(); },
   getJellyfinSecret: function () { return readJellyfinConfig(); },

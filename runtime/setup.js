@@ -132,6 +132,11 @@ module.exports = function createSetup(ctx) {
         '</select></div><div><label for="infoFont">Info bar font size</label><select id="infoFont">' +
         sz.map(function(v){return '<option value="'+v+'"'+(s.infoFontSize===v||(!s.infoFontSize&&v===100)?' selected':'')+'>'+nm[v]+'</option>'}).join('')+
         '</select></div></div>';})() +
+      '<label for="infoTypeface">Info bar typeface</label><select id="infoTypeface">' +
+      Object.keys(shared.INFO_TYPEFACES).map(function (key) {
+        return '<option value="' + esc(key) + '"' + (s.infoTypeface === key ? ' selected' : '') + '>' +
+          esc(shared.INFO_TYPEFACES[key].label) + '</option>';
+      }).join('') + '</select>' +
       '</details><details><summary>' + ico('chev') + ico('infobar') + 'Info bar</summary>' +
       '<div class="row stack"><div><label for="iLayout">Layout</label>' +
       '<select id="iLayout"><option value="stack"' + (s.infoLayout === 'banner' ? '' : ' selected') + '>Stack (one row per line)</option>' +
@@ -212,7 +217,7 @@ module.exports = function createSetup(ctx) {
       'plexPlayer:$("plexPlayer").value.trim(),jellyfinUrl:$("jellyfinUrl").value.trim(),jellyfinApiKey:$("jellyfinApiKey").value,' +
       'jellyfinDevice:$("jellyfinDevice").value.trim(),autoInfo:$("autoInfo").checked,tvAudio:$("tvAudio").checked,corner:$("corner").value,volumeDisplay:$("volMode").value,' +
       'infoLayout:$("iLayout").value,infoShowMs:Math.round(Number($("iShow").value))*1000,infoDelayMs:Math.round(Number($("iDelay").value))*1000,' +
-      'volFontSize:Number($("volFont").value),infoFontSize:Number($("infoFont").value),' +
+      'volFontSize:Number($("volFont").value),infoFontSize:Number($("infoFont").value),infoTypeface:$("infoTypeface").value,' +
       'hiddenRows:Array.prototype.filter.call(document.querySelectorAll(".rowVis"),function(c){return !c.checked}).map(function(c){return c.value}),' +
       'sound:collect()};if($("plexClear"))b.plexClear=$("plexClear").checked;if($("jellyfinClear"))b.jellyfinClear=$("jellyfinClear").checked;return b}' +
       'function post(p,b){return fetch(p,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b||{})}).then(function(r){return r.json()})}' +
@@ -319,6 +324,10 @@ module.exports = function createSetup(ctx) {
       var ifs = shared.FONT_SIZES.indexOf(Number(b.infoFontSize)) >= 0 ? Number(b.infoFontSize) : null;
       if (!ifs) return { error: 'Invalid info font size' };
       out.infoFontSize = ifs;
+    }
+    if (b.infoTypeface !== undefined) {
+      if (!shared.isInfoTypeface(b.infoTypeface)) return { error: 'Unknown info bar typeface' };
+      out.infoTypeface = b.infoTypeface;
     }
     if (b.autoInfo !== undefined) out.autoInfo = !!b.autoInfo;
     if (b.tvAudio !== undefined) out.tvAudio = !!b.tvAudio;
