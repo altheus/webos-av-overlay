@@ -115,6 +115,8 @@ module.exports = function createSetup(ctx) {
       (s.plexTokenSet ? '<div class="check"><input id="plexClear" type="checkbox"><label for="plexClear" style="margin:0">Remove the saved Plex settings</label></div>' : '') +
       '<label for="plexPlayer">Player IP (optional, picks one session when several are playing)</label>' +
       '<input id="plexPlayer" type="text" value="' + esc(s.plexPlayer) + '" placeholder="e.g. the Apple TV address" autocomplete="off">' +
+      '<label for="plexUser">Plex username (optional)</label><input id="plexUser" type="text" value="' + esc(s.plexUser) + '" autocomplete="off">' +
+      '<label for="plexClient">Plex client ID (optional)</label><input id="plexClient" type="text" value="' + esc(s.plexClient) + '" autocomplete="off">' +
       '</details><details><summary>' + ico('chev') + ico('jellyfin') + 'Jellyfin (optional)</summary><label for="jellyfinUrl">Server URL</label>' +
       '<input id="jellyfinUrl" type="text" value="' + esc(s.jellyfinUrl) + '" placeholder="http://192.168.1.10:8096" autocomplete="off">' +
       '<label for="jellyfinApiKey">API key (' + (s.jellyfinApiKeySet ? 'saved - leave blank to keep it' : 'not set') + ')</label>' +
@@ -248,7 +250,7 @@ module.exports = function createSetup(ctx) {
       'individual.forEach(addPioneerRule);$("addPioneerRule").onclick=function(){addPioneerRule({})};' +
       '$("recommendPioneer").onclick=function(){pioneerDefaults.forEach(function(item){item.select.value=item.rule.mode});say("Recommended modes selected. Save to apply.",true)}}' +
       'function body(){var b={ampHost:$("ampHost").value.trim(),ampPort:$("ampPort").value,plexUrl:$("plexUrl").value.trim(),plexToken:$("plexToken").value,' +
-      'plexPlayer:$("plexPlayer").value.trim(),jellyfinUrl:$("jellyfinUrl").value.trim(),jellyfinApiKey:$("jellyfinApiKey").value,' +
+      'plexPlayer:$("plexPlayer").value.trim(),plexUser:$("plexUser").value.trim(),plexClient:$("plexClient").value.trim(),jellyfinUrl:$("jellyfinUrl").value.trim(),jellyfinApiKey:$("jellyfinApiKey").value,' +
       'jellyfinDevice:$("jellyfinDevice").value.trim(),autoInfo:$("autoInfo").checked,tvAudio:$("tvAudio").checked,corner:$("corner").value,volumeDisplay:$("volMode").value,' +
       'infoLayout:$("iLayout").value,infoShowMs:Math.round(Number($("iShow").value))*1000,infoDelayMs:Math.round(Number($("iDelay").value))*1000,' +
       'volFontSize:Number($("volFont").value),infoFontSize:Number($("infoFont").value),infoTypeface:$("infoTypeface").value,' +
@@ -382,13 +384,22 @@ module.exports = function createSetup(ctx) {
       out.sound = sv.value;
     }
     if (b.plexClear) out.plexClear = true;
-    else if (b.plexUrl !== undefined || b.plexToken !== undefined || b.plexPlayer !== undefined) {
+    else if (b.plexUrl !== undefined || b.plexToken !== undefined || b.plexPlayer !== undefined || b.plexUser !== undefined || b.plexClient !== undefined) {
       var url = String(b.plexUrl || '').trim();
       if (url && !validUrl(url)) return { error: 'The Plex URL must start with http:// or https://' };
       var player = String(b.plexPlayer || '').trim();
       if (player && !IP_RE.test(player)) return { error: 'The Plex player IP is not valid' };
       out.plexUrl = url;
       out.plexPlayer = player;
+      if (b.plexUser !== undefined) {
+        out.plexUser = String(b.plexUser).trim();
+        if (out.plexUser.length > 100) return { error: 'The Plex username is too long' };
+      }
+      if (b.plexClient !== undefined) {
+        out.plexClient = String(b.plexClient).trim();
+        if (out.plexClient && !/^[A-Za-z0-9_.:-]{1,128}$/.test(out.plexClient)) return { error: 'The Plex client ID is not valid' };
+      }
+      if (b.plexVerifyTls === true) out.plexVerifyTls = true;
       if (b.plexToken) out.plexToken = String(b.plexToken).trim();
     }
     if (b.jellyfinClear) out.jellyfinClear = true;
