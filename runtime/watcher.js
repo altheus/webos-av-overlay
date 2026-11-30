@@ -328,7 +328,7 @@ function launchInfo(pin) {
     head = [];
     by = { program: overlayLine('program', state.program), volume: overlayLine('volume', vol), source: overlayLine('source', sourceLabel()), app: overlayLine('app', al), audio: overlayLine('audio', state.audio), tvaudio: overlayLine('tvaudio', tva), plex: overlayLine('plex', plex), jellyfin: overlayLine('jellyfin', jelly),
       processing: overlayLine('processing', state.processing), video: overlayLine('video', state.video),
-      speakers: overlayLine('speakers', pioneerSpeakerText()), colour: overlayLine('colour', state.colour) };
+      speakers: overlayLine('speakers', pioneerPopupLayout()), colour: overlayLine('colour', state.colour) };
   }
   var segs = head.concat(orderedKeys().map(function (k) { return by[k]; })).filter(function (x) { return !!x; });
   var title = up || tvOnly ? '' : 'Receiver not responding';
@@ -706,7 +706,10 @@ http.createServer(function (req, res) {
   if (setupHandler(req, res, path)) return;
   if (logsHandler(req, res, path)) return;
   if (path === '/info') {
-    showInfoNow('http ' + req.socket.remoteAddress);
+    if (pioneer && !tvPinned && /[?&]compact=1(?:&|$)/.test(req.url) && ampReachable()) {
+      var currentAudio = compactAudio(currentPioneer);
+      if (currentAudio) launchPioneerChanges([null, { after: JSON.stringify(currentAudio) }]);
+    } else showInfoNow('http ' + req.socket.remoteAddress);
     // give the amp/Plex refresh a moment so the page shows current values
     setTimeout(function () {
       if (wantsHtml) { headers['Content-Type'] = 'text/html; charset=utf-8'; res.writeHead(200, headers); res.end(infoPage(true)); }
@@ -1105,6 +1108,28 @@ function pollPioneer() {
   });
 }
 
+function matchedPlexAudio(amp) {
+  var track = verifiedPlexAudio;
+  return track && amp.input === pioneer.input && track.source === state.source && Date.now() - track.at < 8000 ? track : null;
+}
+
+function plexAtmos(amp) {
+  var track = matchedPlexAudio(amp);
+  if (!track || !track.atmos || !track.audioDirect) return null;
+  if ((track.codec === 'eac3' && amp.codec === 'Dolby Atmos over Dolby Digital Plus') ||
+      (track.codec === 'truehd' && amp.codec === 'Dolby Atmos over Dolby TrueHD')) return track;
+  return null;
+}
+
+function pioneerPopupLayout() {
+  var text = pioneerSpeakerText();
+  if (!text) return text;
+  var audio = compactAudio(currentPioneer);
+  if (!audio || !audio.sourceLayout || !audio.output) return text;
+  var track = plexAtmos(currentPioneer);
+  return audio.sourceLayout + ' Atmos → ' + audio.output + (track.bitrate ? ' · ' + track.bitrate + ' kbps' : '');
+}
+
 function compactAudio(amp) {
   if (!amp.codec) return null;
   var codec = amp.codec;
@@ -1112,8 +1137,9 @@ function compactAudio(amp) {
     (/^DTS-HD/.test(codec) ? 'DTS-HD' : (codec === 'PCM' && amp.audioGroup === 'stereo' ?
       (amp.speakers.inputLayout === '1.0' ? 'Mono' : 'Stereo') : codec));
   var input = amp.speakers.inputLayout, output = amp.speakers.outputLayout;
+  var track = badge === 'Atmos' ? plexAtmos(amp) : null;
   return { badge: badge, layout: input && output && input !== output ? input + ' → ' + output : (output || input || ''),
-    codec: codec };
+    codec: codec, sourceLayout: track && (input || track.layout), output: output };
 }
 
 function launchPioneerChanges(changes) {
@@ -1121,7 +1147,7 @@ function launchPioneerChanges(changes) {
   var showCodec = hiddenRows.indexOf('audio') < 0;
   var showLayout = hiddenRows.indexOf('speakers') < 0;
   if (audio && (showCodec || showLayout)) {
-    var before = JSON.parse(audio.before), after = JSON.parse(audio.after);
+    var before = audio.before ? JSON.parse(audio.before) : {}, after = JSON.parse(audio.after);
     var from = [showCodec ? before.badge : '', showLayout ? before.layout : ''].filter(Boolean).join(' ');
     var badge = showCodec ? after.badge : '';
     var layout = showLayout ? after.layout : '';
@@ -1131,7 +1157,11 @@ function launchPioneerChanges(changes) {
       if (showCodec && badge === 'Atmos') detail = after.codec.replace(/^Dolby Atmos(?: over )?/, '');
       if (showCodec && after.codec === 'PCM' && verifiedPlexAudio && verifiedPlexAudio.source === state.source &&
           Date.now() - verifiedPlexAudio.at < 8000 && verifiedPlexAudio.codec === 'flac') detail = 'FLAC source';
-      rows.push({ before: from !== current ? from : '', badge: badge, value: layout, detail: detail });
+      var track = showCodec && badge === 'Atmos' && currentPioneer && plexAtmos(currentPioneer);
+      if (track && track.bitrate) detail = track.bitrate + ' kbps';
+      var mapped = showCodec && showLayout && after.sourceLayout && after.output;
+      rows.push({ before: !mapped && from !== current ? from : '',
+        badge: mapped ? after.sourceLayout + ' ' + badge : badge, value: mapped ? '→ ' + after.output : layout, detail: detail });
     }
   }
   if (video && hiddenRows.indexOf('video') < 0) {
@@ -1192,13 +1222,18 @@ function plexAudio(a) {
   var title = (a.extendedDisplayTitle || '') + ' ' + (a.displayTitle || '');
   if (/atmos/i.test(title)) name += ' Atmos';
   if (/dts:x/i.test(title) && name.indexOf('DTS:X') < 0) name = 'DTS:X';
+  var ch = plexChannelLayout(a);
+  var out = name + (ch ? ' ' + ch : '');
+  if (a.bitrate) out += ' · ' + a.bitrate + ' kbps';
+  return out;
+}
+
+function plexChannelLayout(a) {
   var ch = a.audioChannelLayout ? String(a.audioChannelLayout).replace(/\(.*\)/, '') : '';
   if (!ch && a.channels) ch = { 1: '1.0', 2: '2.0', 3: '2.1', 6: '5.1', 7: '6.1', 8: '7.1' }[a.channels] || (a.channels + 'ch');
   if (ch === 'stereo') ch = '2.0';
   if (ch === 'mono') ch = '1.0';
-  var out = name + (ch ? ' ' + ch : '');
-  if (a.bitrate) out += ' · ' + a.bitrate + ' kbps';
-  return out;
+  return ch;
 }
 
 function plexSummary(md) {
@@ -1217,7 +1252,14 @@ function plexSummary(md) {
   var decision = !tc ? 'Direct Play' :
     (tc.videoDecision === 'transcode' || tc.audioDecision === 'transcode') ? 'Transcode' : 'Direct Stream';
   bits.push(decision);
-  return { text: 'Plex: ' + bits.join(' · '), codec: a && String(a.codec || '').toLowerCase(), key: [md.ratingKey, a && a.id, decision].join('|') };
+  var audioDecision = (tc && tc.audioDecision) || part.audioDecision || part.decision || '';
+  var layout = a && plexChannelLayout(a);
+  return { text: 'Plex: ' + bits.join(' · '), codec: a && String(a.codec || '').toLowerCase(),
+    atmos: a && /atmos/i.test([a.profile, a.displayTitle, a.extendedDisplayTitle].join(' ')),
+    layout: /^[0-9]+\.[0-9]+(?:\.[0-9]+)?$/.test(layout) ? layout : null,
+    bitrate: a && Number(a.bitrate) > 0 ? Math.round(Number(a.bitrate)) : null,
+    audioDirect: /^(copy|directplay|directstream)$/i.test(audioDecision) || (!tc && !audioDecision),
+    key: [md.ratingKey, a && a.id, decision].join('|') };
 }
 
 function pickSession(list, cfg) {
@@ -1264,7 +1306,7 @@ function fetchPlex() {
     var sum = plexSummary(md);
     state.plex = sum.text;
     verifiedPlexAudio = pioneer && (cfg.client_id || cfg.player_ip) && state.source === pioneer.tvInput && (md.Player || {}).state === 'playing' ?
-      { codec: sum.codec, source: state.source, at: Date.now() } : null;
+      { codec: sum.codec, atmos: sum.atmos, layout: sum.layout, bitrate: sum.bitrate, audioDirect: sum.audioDirect, source: state.source, at: Date.now() } : null;
     var product = ((md.Player || {}).product || '').slice(0, 40) || null;
     if (product !== state.plexApp) { state.plexApp = product; if (profiles) profiles.onPlexApp(); }
     if (sum.key !== plexKey) { plexKey = sum.key; scheduleInfo(sum.text); }
