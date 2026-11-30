@@ -831,7 +831,7 @@ function showVolume() {
   function display() {
     if (!volumePopupAllowed() || (state.volume === null && !state.mute)) return;
     launch({ volume: state.volume, mute: state.mute, text: state.volumeText,
-      volFontSize: volFontSize, infoFontSize: infoFontSize });
+      fontFamily: shared.INFO_TYPEFACES[infoTypeface].family, volFontSize: volFontSize, infoFontSize: infoFontSize });
   }
   display();
   if (volTimer) clearTimeout(volTimer);
