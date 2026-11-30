@@ -1106,7 +1106,7 @@ function checkShieldModes() {
   }
   if (onShield && amp && currentPioneer.input !== pioneer.input) return;
   var speakers = amp && currentPioneer.speakers;
-  var speakerKey = speakers && speakers.channels.length ? speakers.channels.join('/') + '|' + speakers.banks : null;
+  var speakerKey = speakers && speakers.outputLayout ? speakers.text : null;
   var changed = modeChanges.sample([state.video, amp && pioneerCodec, amp && state.program, speakerKey]);
   if (changed && autoInfo) launchInfo(false, !tvPinned);
 }

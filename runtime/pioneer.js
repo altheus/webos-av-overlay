@@ -34,7 +34,7 @@ var playingModes = {
 var statusQueries = [
   ['?P', /^PWR([01])$/], ['?F', /^FN(\d{2})$/], ['?AST', /^AST(\d{4,})$/],
   ['?S', /^SR(\d{4})$/], ['?V', /^VOL(\d{3})$/], ['?M', /^MUT([01])$/],
-  ['?SPK', /^SPK(\d)$/], ['?SSF', /^SSF(\d{2})$/], ['?L', /^LM([0-9a-f]{4})$/i]
+  ['?L', /^LM([0-9a-f]{4})$/i]
 ];
 
 function exchange(config, queries, accept, callback) {
@@ -95,38 +95,46 @@ function audioGroup(code, payload) {
   return null;
 }
 
-// Main-zone output bits in AST order. They describe the receiver's output
-// channels, so they cannot establish whether a physical speaker is attached.
+// Input and main-zone output channel flags have different layouts in AST.
+var inputChannels = [
+  'L', 'C', 'R', 'SL', 'SR', 'SBL', 'SBC', 'SBR', 'LFE',
+  'FHL', 'FHR', 'FWL', 'FWR', 'XL', 'XC', 'XR'
+];
 var outputChannels = [
   'L', 'C', 'R', 'SL', 'SR', 'SBL', 'SBC', 'SBR', 'SW',
   'FHL', 'FHR', 'FWL', 'FWR', 'TML', 'TMR', 'TRL', 'TRR', 'SW2'
 ];
-var speakerBanks = { '0': 'Off', '1': 'A', '2': 'B', '3': 'A+B' };
 
-function speakerStatus(signal, bankCode, setup, mute) {
-  var active = outputChannels.filter(function (channel, i) { return signal.charAt(25 + i) === '1'; });
-  var subwoofers = active.filter(function (channel) { return channel === 'SW' || channel === 'SW2'; });
-  var speakers = active.filter(function (channel) { return subwoofers.indexOf(channel) < 0; });
-  var parts = [];
-  if (active.length) {
-    parts.push(speakers.length + (speakers.length === 1 ? ' speaker channel' : ' speaker channels') +
-      (subwoofers.length ? ' + ' + subwoofers.length + (subwoofers.length === 1 ? ' sub' : ' subs') : ''));
-    [
-      ['Front', 'L', 'C', 'R'], ['Surround', 'SL', 'SR'], ['Rear', 'SBL', 'SBC', 'SBR'],
-      ['Front height', 'FHL', 'FHR'], ['Front wide', 'FWL', 'FWR'],
-      ['Top middle', 'TML', 'TMR'], ['Top rear', 'TRL', 'TRR']
-    ].forEach(function (group) {
-      var positions = group.slice(1).filter(function (channel) { return speakers.indexOf(channel) >= 0; });
-      if (positions.length) parts.push(group[0] + ' ' + positions.map(function (channel) { return channel.slice(-1); }).join('/'));
-    });
-  } else if (signal.length >= 33) {
-    parts.push('No speaker channels reported');
-  }
-  var banks = speakerBanks[bankCode] || null;
-  if (banks) parts.push('Speaker terminals ' + banks);
-  if (mute) parts.push('Muted');
-  return { channels: active, speakerCount: speakers.length, subwooferCount: subwoofers.length,
-    banks: banks, setupCode: setup || null, text: parts.length ? parts.join(' · ') : null };
+function channelLayout(signal, offset, positions) {
+  var bits = signal.slice(offset, offset + positions.length);
+  var channels = bits.length === positions.length && /^[01]+$/.test(bits) ?
+    positions.filter(function (channel, i) { return bits.charAt(i) === '1'; }) : [];
+  var subs = channels.filter(function (channel) { return /^(LFE|SW2?)$/.test(channel); }).length;
+  var heights = channels.filter(function (channel) { return /^(FH|TM|TR)[LR]$/.test(channel); }).length;
+  var speakers = channels.length - subs;
+  // An unclassified input flag may also represent matrix information.
+  var known = channels.length && !channels.some(function (channel) { return /^X/.test(channel); });
+  return {
+    channels: channels,
+    subs: subs,
+    speakers: speakers,
+    notation: known ? (speakers - heights) + '.' + subs + (heights ? '.' + heights : '') : null
+  };
+}
+
+function speakerStatus(signal) {
+  var input = channelLayout(signal, 4, inputChannels);
+  var output = channelLayout(signal, 25, outputChannels);
+  return {
+    inputChannels: input.channels,
+    channels: output.channels,
+    speakerCount: output.speakers,
+    subwooferCount: output.subs,
+    inputLayout: input.notation,
+    outputLayout: output.notation,
+    text: input.notation || output.notation ?
+      (input.notation || 'Input layout unknown') + ' → ' + (output.notation || 'Output layout unknown') : null
+  };
 }
 
 function readStatus(config, callback) {
@@ -147,11 +155,11 @@ function readStatus(config, callback) {
       audioGroup: codec && rate ? audioGroup(code, signal) : null,
       audio: codec ? [codec, rate].filter(Boolean).join(' · ') : null,
       modeCode: values[3],
-      playingMode: playingModes[String(values[8]).toLowerCase()] || null,
+      playingMode: playingModes[String(values[6]).toLowerCase()] || null,
       mode: values[3] ? (modes[values[3]] || 'SR' + values[3]) : null,
       volume: values[4] ? (Number(values[4]) - 161) / 2 : null,
       mute: values[5] === '0',
-      speakers: speakerStatus(signal, values[6], values[7], values[5] === '0')
+      speakers: speakerStatus(signal)
     });
   });
 }

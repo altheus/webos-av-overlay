@@ -24,12 +24,12 @@ function readAppVersion() {
 var APP_VERSION = readAppVersion();
 
 var ROW_KEYS = ['program', 'volume', 'source', 'app', 'audio', 'tvaudio', 'plex', 'jellyfin', 'processing', 'video', 'speakers', 'colour'];
-var ROW_LABELS = { speakers: 'Speaker output', program: 'Sound program', volume: 'Volume', source: 'Source', app: 'App', audio: 'Audio (amp)', tvaudio: 'Audio (TV)', plex: 'Plex',
+var ROW_LABELS = { speakers: 'Channel layout', program: 'Sound program', volume: 'Volume', source: 'Source', app: 'App', audio: 'Audio (amp)', tvaudio: 'Audio (TV)', plex: 'Plex',
   jellyfin: 'Jellyfin', processing: 'Processing', video: 'Video', colour: 'Colour' }; // names used on the bar, /status and /setup
 // What each row means: the hover text and the click-to-open line next to every row on /status and /info (the same text is in docs/INFO-ROWS.md).
 // Rows without a ROW_KEYS name are looked up by their label.
 var ROW_HELP = {
-  speakers: 'Main-zone channels the Pioneer reports as active, plus its A/B speaker terminal selection. Channel flags do not confirm which speakers are connected.',
+  speakers: 'Incoming channel layout → main-zone output layout, from the Pioneer’s channel flags. The numbers are ear-level channels, low-frequency channels and height channels.',
   program: 'The Yamaha sound program in use (for example Straight or Surround Decoder) and, for a surround decoder, which one. With sound switching on in Setup, the overlay sets this from your rules for the app that is playing.',
   volume: 'The receiver volume, read from the Yamaha (half steps shown), or Muted. It is not the TV volume.',
   source: 'The TV input in use: HDMI n or Live TV, with the custom name you gave the input on the TV.',

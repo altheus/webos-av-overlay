@@ -23,7 +23,7 @@ assert.strictEqual(modes.sample(['HDR10', 'PCM', 'Stereo']), false);
 
 var replies = {
   '?P': 'PWR0', '?F': 'FN25', '?AST': 'AST3102000000000000000000000111111010000000000020000000990',
-  '?S': 'SR0006', '?V': 'VOL092', '?M': 'MUT1', '?SPK': 'SPK3', '?SSF': 'SSF11', '?L': 'LM0405', '0003SR': 'SR0003'
+  '?S': 'SR0006', '?V': 'VOL092', '?M': 'MUT1', '?L': 'LM0405', '0003SR': 'SR0003'
 };
 var modeCommands = 0;
 var server = net.createServer(function (socket) {
@@ -40,6 +40,21 @@ var server = net.createServer(function (socket) {
     setImmediate(function () { socket.write(reply.slice(2) + '\r\n'); });
   });
 });
+async function checkLayouts(config) {
+  var readStatus = require('util').promisify(pioneer.readStatus);
+  var fixtures = [
+    { code: '0502', input: '1111100010000000', output: '111111010000011000', expected: '5.1 → 7.0.2' },
+    { code: '0302', input: '1010000000000000', output: '101000001000000000', expected: '2.0 → 2.1' },
+    { code: '0302', input: '1010000000000100', output: '101000000000000000', expected: 'Input layout unknown → 2.0' }
+  ];
+  for (var i = 0; i < fixtures.length; i++) {
+    var fixture = fixtures[i];
+    replies['?AST'] = 'AST' + fixture.code + fixture.input + '00000' + fixture.output;
+    var reading = await readStatus(config);
+    assert.strictEqual(reading.speakers.text, fixture.expected);
+  }
+}
+
 server.listen(0, '127.0.0.1', function () {
   var config = { host: '127.0.0.1', port: server.address().port };
   pioneer.readStatus(config, function (error, reading) {
@@ -47,8 +62,8 @@ server.listen(0, '127.0.0.1', function () {
     assert.deepStrictEqual(reading, {
       on: true, input: '25', codec: 'Dolby Atmos over Dolby TrueHD', audioGroup: 'surround',
       audio: 'Dolby Atmos over Dolby TrueHD · 48 kHz', modeCode: '0006', mode: 'Auto Surround', playingMode: 'Straight Decode', volume: -34.5, mute: false,
-      speakers: { channels: ['L', 'C', 'R', 'SL', 'SR', 'SBL', 'SBR'], speakerCount: 7, subwooferCount: 0,
-        banks: 'A+B', setupCode: '11', text: '7 speaker channels · Front L/C/R · Surround L/R · Rear L/R · Speaker terminals A+B' }
+      speakers: { inputChannels: [], channels: ['L', 'C', 'R', 'SL', 'SR', 'SBL', 'SBR'], speakerCount: 7, subwooferCount: 0,
+        inputLayout: null, outputLayout: '7.0', text: 'Input layout unknown → 7.0' }
     });
     replies['?P'] = 'PWR1';
     pioneer.readStatus(config, function (standbyError, standby) {
@@ -61,8 +76,14 @@ server.listen(0, '127.0.0.1', function () {
         pioneer.selectMode(config, '25', '0003', function (modeError) {
           assert.ifError(modeError);
           assert.strictEqual(modeCommands, 1);
-          server.close();
-          console.log('Shield mode changes, Pioneer status and mode commands passed');
+          checkLayouts(config).then(function () {
+            server.close();
+            console.log('Shield mode changes, Pioneer status, channel layouts and mode commands passed');
+          }, function (error) {
+            server.close();
+            console.error(error);
+            process.exitCode = 1;
+          });
         });
       });
     });
