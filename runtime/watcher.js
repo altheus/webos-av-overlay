@@ -327,7 +327,8 @@ function launchInfo(pin) {
   } else {
     head = [];
     by = { program: overlayLine('program', state.program), volume: overlayLine('volume', vol), source: overlayLine('source', sourceLabel()), app: overlayLine('app', al), audio: overlayLine('audio', state.audio), tvaudio: overlayLine('tvaudio', tva), plex: overlayLine('plex', plex), jellyfin: overlayLine('jellyfin', jelly),
-      processing: overlayLine('processing', state.processing), video: overlayLine('video', state.video),
+      processing: overlayLine('processing', state.processing),
+      video: overlayLine('video', state.video && [state.video, plexVideoRate()].filter(Boolean).join(' · ')),
       speakers: overlayLine('speakers', pioneerPopupLayout()), colour: overlayLine('colour', state.colour) };
   }
   var segs = head.concat(orderedKeys().map(function (k) { return by[k]; })).filter(function (x) { return !!x; });
@@ -1142,10 +1143,17 @@ function compactAudio(amp) {
     codec: codec, sourceLayout: track && (input || track.layout), output: output };
 }
 
+function plexVideoRate() {
+  var track = currentPioneer && ampReachable() && matchedPlexAudio(currentPioneer);
+  return track && track.videoBitrate ? (track.videoBitrate / 1000).toFixed(1) + ' Mbps' : '';
+}
+
 function launchPioneerChanges(changes) {
   var audio = changes[1], video = changes[0], rows = [];
   var showCodec = hiddenRows.indexOf('audio') < 0;
   var showLayout = hiddenRows.indexOf('speakers') < 0;
+  var showVideo = hiddenRows.indexOf('video') < 0;
+  var videoRate = showVideo ? plexVideoRate() : '';
   if (audio && (showCodec || showLayout)) {
     var before = audio.before ? JSON.parse(audio.before) : {}, after = JSON.parse(audio.after);
     var from = [showCodec ? before.badge : '', showLayout ? before.layout : ''].filter(Boolean).join(' ');
@@ -1159,13 +1167,14 @@ function launchPioneerChanges(changes) {
           Date.now() - verifiedPlexAudio.at < 8000 && verifiedPlexAudio.codec === 'flac') detail = 'FLAC source';
       var track = showCodec && badge === 'Atmos' && currentPioneer && plexAtmos(currentPioneer);
       if (track && track.bitrate) detail = track.bitrate + ' kbps';
+      if (!video && videoRate) detail = [detail, 'Video ' + videoRate].filter(Boolean).join(' · ');
       var mapped = showCodec && showLayout && after.sourceLayout && after.output;
       rows.push({ before: !mapped && from !== current ? from : '',
         badge: mapped ? after.sourceLayout + ' ' + badge : badge, value: mapped ? '→ ' + after.output : layout, detail: detail });
     }
   }
-  if (video && hiddenRows.indexOf('video') < 0) {
-    rows.push({ value: video.after.replace(/^3840×2160p?/, '4K').replace(/^1920×1080p/, '1080p') });
+  if (video && showVideo) {
+    rows.push({ value: video.after.replace(/^3840×2160p?/, '4K').replace(/^1920×1080p/, '1080p'), detail: videoRate });
   }
   if (!rows.length) return;
   var segs = rows.map(function (row) {
@@ -1241,7 +1250,7 @@ function plexSummary(md) {
   var a = null, v = null;
   streams.forEach(function (st) {
     if (st.streamType === 2 && (st.selected || !a)) a = st;
-    if (st.streamType === 1 && !v) v = st;
+    if (st.streamType === 1 && (st.selected || !v)) v = st;
   });
   var bits = [];
   var audio = plexAudio(a);
@@ -1253,11 +1262,14 @@ function plexSummary(md) {
     (tc.videoDecision === 'transcode' || tc.audioDecision === 'transcode') ? 'Transcode' : 'Direct Stream';
   bits.push(decision);
   var audioDecision = (tc && tc.audioDecision) || part.audioDecision || part.decision || '';
+  var videoDecision = (tc && tc.videoDecision) || part.videoDecision || part.decision || '';
+  var videoDirect = /^(copy|directplay|directstream)$/i.test(videoDecision) || (!tc && !videoDecision);
   var layout = a && plexChannelLayout(a);
   return { text: 'Plex: ' + bits.join(' · '), codec: a && String(a.codec || '').toLowerCase(),
     atmos: a && /atmos/i.test([a.profile, a.displayTitle, a.extendedDisplayTitle].join(' ')),
     layout: /^[0-9]+\.[0-9]+(?:\.[0-9]+)?$/.test(layout) ? layout : null,
     bitrate: a && Number(a.bitrate) > 0 ? Math.round(Number(a.bitrate)) : null,
+    videoBitrate: videoDirect && v && Number(v.bitrate) > 0 ? Number(v.bitrate) : null,
     audioDirect: /^(copy|directplay|directstream)$/i.test(audioDecision) || (!tc && !audioDecision),
     key: [md.ratingKey, a && a.id, decision].join('|') };
 }
@@ -1306,7 +1318,7 @@ function fetchPlex() {
     var sum = plexSummary(md);
     state.plex = sum.text;
     verifiedPlexAudio = pioneer && (cfg.client_id || cfg.player_ip) && state.source === pioneer.tvInput && (md.Player || {}).state === 'playing' ?
-      { codec: sum.codec, atmos: sum.atmos, layout: sum.layout, bitrate: sum.bitrate, audioDirect: sum.audioDirect, source: state.source, at: Date.now() } : null;
+      { codec: sum.codec, atmos: sum.atmos, layout: sum.layout, bitrate: sum.bitrate, videoBitrate: sum.videoBitrate, audioDirect: sum.audioDirect, source: state.source, at: Date.now() } : null;
     var product = ((md.Player || {}).product || '').slice(0, 40) || null;
     if (product !== state.plexApp) { state.plexApp = product; if (profiles) profiles.onPlexApp(); }
     if (sum.key !== plexKey) { plexKey = sum.key; scheduleInfo(sum.text); }
