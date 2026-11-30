@@ -591,7 +591,10 @@ function applySettings(v) {
       var cur = readPlexConfig();
       var token = v.plexToken || (cur && cur.url === v.plexUrl ? cur.token : '');
       if (!token) return { error: 'Enter the Plex token for this server' };
-      newPlex = { url: v.plexUrl, token: token, player_ip: v.plexPlayer || undefined, verifyTls: cur && cur.verifyTls === true ? true : undefined };
+      newPlex = { url: v.plexUrl, token: token, player_ip: v.plexPlayer || undefined,
+        user: (v.plexUser === undefined ? cur && cur.user : v.plexUser) || undefined,
+        client_id: (v.plexClient === undefined ? cur && cur.client_id : v.plexClient) || undefined,
+        verifyTls: v.plexVerifyTls || (cur && cur.verifyTls === true) ? true : undefined };
     }
   }
   if (v.jellyfinClear) newJellyfin = { disabled: true };
@@ -624,7 +627,7 @@ function applySettings(v) {
   if (shared.isInfoTypeface(v.infoTypeface)) infoTypeface = v.infoTypeface;
   if (typeof v.infoFontSize === 'number' && v.infoFontSize >= 50 && v.infoFontSize <= 200) infoFontSize = v.infoFontSize;
   if (v.sound) soundSettings = v.sound;
-  if (newPlex) { plexSettings = newPlex; legacyPlex.at = 0; }
+  if (newPlex) { plexSettings = newPlex; legacyPlex.at = 0; clearPlex(); }
   if (newJellyfin) jellyfinSettings = newJellyfin;
   var oldPioneerSettings = pioneerSettings;
   if (v.pioneerRules) pioneerSettings = v.pioneerRules;
@@ -666,7 +669,7 @@ var setupHandler = require('./setup.js')({
     var p = readPlexConfig(), j = readJellyfinConfig();
     return { pioneer: !!pioneer, ampHost: AMP_HOST, ampPort: AMP_PORT, autoInfo: autoInfo, tvAudio: tvAudio, corner: corner, volumeDisplay: volumeDisplay,
       infoShowMs: infoShowMs, infoDelayMs: infoDelayMs, infoLayout: infoLayout, hiddenRows: hiddenRows,
-      plexUrl: p ? p.url : '', plexPlayer: p && p.player_ip ? p.player_ip : '', plexTokenSet: !!p,
+      plexUrl: p ? p.url : '', plexPlayer: p && p.player_ip ? p.player_ip : '', plexUser: p && p.user, plexClient: p && p.client_id, plexTokenSet: !!p,
       jellyfinUrl: j ? j.url : '', jellyfinDevice: j && j.deviceName ? j.deviceName : '', jellyfinApiKeySet: !!j,
       volFontSize: volFontSize, infoFontSize: infoFontSize, infoTypeface: infoTypeface };
   },
@@ -830,7 +833,10 @@ function volumePopupAllowed() {
 function showVolume() {
   function display() {
     if (!volumePopupAllowed() || (state.volume === null && !state.mute)) return;
-    launch({ volume: state.volume, mute: state.mute, text: state.volumeText,
+    var amp = pioneer && currentPioneer;
+    var audio = amp && compactAudio(amp);
+    var audioMode = audio ? [audio.badge, amp.speakers.outputLayout].filter(Boolean).join(' · ') : (amp ? amp.mode : state.program);
+    launch({ volume: state.volume, mute: state.mute, text: state.volumeText, audioMode: audioMode,
       fontFamily: shared.INFO_TYPEFACES[infoTypeface].family, volFontSize: volFontSize, infoFontSize: infoFontSize });
   }
   display();
@@ -1219,7 +1225,16 @@ function pickSession(list, cfg) {
     var pl = md.Player || {};
     return /playing|paused|buffering/.test(pl.state || '');
   });
-  if (cfg.player_ip) return live.filter(function (md) { return (md.Player || {}).address === cfg.player_ip; })[0] || null;
+  if (cfg.user || cfg.client_id || cfg.player_ip) {
+    var matching = live.filter(function (md) {
+      var player = md.Player || {};
+      var user = (md.User || {}).title || '';
+      return (!cfg.user || user.toLowerCase() === cfg.user.toLowerCase()) &&
+        (!cfg.client_id || player.machineIdentifier === cfg.client_id) &&
+        (!cfg.player_ip || player.address === cfg.player_ip);
+    });
+    return matching.find(function (md) { return (md.Player || {}).state === 'playing'; }) || matching[0] || null;
+  }
   return live.filter(function (md) {
     var pl = md.Player || {};
     return /tvos|apple ?tv|infuse/i.test([pl.platform, pl.product, pl.title, pl.device].join(' '));
@@ -1240,6 +1255,7 @@ function fetchPlex() {
   shared.getJson({ url: cfg.url.replace(/\/+$/, '') + '/status/sessions', headers: { 'Accept': 'application/json', 'X-Plex-Token': cfg.token },
     timeout: 2500, verifyTls: cfg.verifyTls === true }, function (err, j, code) {
     plexInFlight = false;
+    if (cfg !== readPlexConfig()) { fetchPlex(); return; }
     if (err) { log('plex: ' + err.message); return; }
     if (code !== 200) { log('plex: HTTP ' + code); return; }
     if (!j) { log('plex: parse error'); return; }
@@ -1247,7 +1263,7 @@ function fetchPlex() {
     if (!md) { clearPlex(); return; }
     var sum = plexSummary(md);
     state.plex = sum.text;
-    verifiedPlexAudio = pioneer && cfg.player_ip && state.source === pioneer.tvInput && (md.Player || {}).state === 'playing' ?
+    verifiedPlexAudio = pioneer && (cfg.client_id || cfg.player_ip) && state.source === pioneer.tvInput && (md.Player || {}).state === 'playing' ?
       { codec: sum.codec, source: state.source, at: Date.now() } : null;
     var product = ((md.Player || {}).product || '').slice(0, 40) || null;
     if (product !== state.plexApp) { state.plexApp = product; if (profiles) profiles.onPlexApp(); }
