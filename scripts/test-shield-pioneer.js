@@ -45,6 +45,8 @@ async function checkLayouts(config) {
   var fixtures = [
     { code: '0502', input: '1111100010000000', output: '111111010000011000', expected: '5.1 → 7.0.2' },
     { code: '0302', input: '1010000000000000', output: '101000001000000000', expected: '2.0 → 2.1' },
+    { code: '3002', input: '0000000000000000', output: '111111010000011000', expected: 'Atmos → 7.0.2' },
+    { code: '3002', input: '1111100010000000', output: '111111010000011000', expected: '5.1 → 7.0.2' },
     { code: '0302', input: '1010000000000100', output: '101000000000000000', expected: 'Input layout unknown → 2.0' }
   ];
   for (var i = 0; i < fixtures.length; i++) {
@@ -63,7 +65,7 @@ server.listen(0, '127.0.0.1', function () {
       on: true, input: '25', codec: 'Dolby Atmos over Dolby TrueHD', audioGroup: 'surround',
       audio: 'Dolby Atmos over Dolby TrueHD · 48 kHz', modeCode: '0006', mode: 'Auto Surround', playingMode: 'Straight Decode', volume: -34.5, mute: false,
       speakers: { inputChannels: [], channels: ['L', 'C', 'R', 'SL', 'SR', 'SBL', 'SBR'], speakerCount: 7, subwooferCount: 0,
-        inputLayout: null, outputLayout: '7.0', text: 'Input layout unknown → 7.0' }
+        inputLayout: null, outputLayout: '7.0', text: 'Atmos → 7.0' }
     });
     replies['?P'] = 'PWR1';
     pioneer.readStatus(config, function (standbyError, standby) {

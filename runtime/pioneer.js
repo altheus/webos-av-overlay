@@ -122,9 +122,10 @@ function channelLayout(signal, offset, positions) {
   };
 }
 
-function speakerStatus(signal) {
+function speakerStatus(signal, codec) {
   var input = channelLayout(signal, 4, inputChannels);
   var output = channelLayout(signal, 25, outputChannels);
+  var inputLabel = input.notation || (/^Dolby Atmos\b/.test(codec || '') ? 'Atmos' : 'Input layout unknown');
   return {
     inputChannels: input.channels,
     channels: output.channels,
@@ -133,7 +134,7 @@ function speakerStatus(signal) {
     inputLayout: input.notation,
     outputLayout: output.notation,
     text: input.notation || output.notation ?
-      (input.notation || 'Input layout unknown') + ' → ' + (output.notation || 'Output layout unknown') : null
+      inputLabel + ' → ' + (output.notation || 'Output layout unknown') : null
   };
 }
 
@@ -159,7 +160,7 @@ function readStatus(config, callback) {
       mode: values[3] ? (modes[values[3]] || 'SR' + values[3]) : null,
       volume: values[4] ? (Number(values[4]) - 161) / 2 : null,
       mute: values[5] === '0',
-      speakers: speakerStatus(signal)
+      speakers: speakerStatus(signal, codec)
     });
   });
 }
