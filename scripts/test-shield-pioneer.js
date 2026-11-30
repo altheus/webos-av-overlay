@@ -4,6 +4,7 @@ var assert = require('assert');
 var net = require('net');
 var modes = require('../runtime/mode-changes')();
 var pioneer = require('../runtime/pioneer');
+var rules = require('../runtime/pioneer-rules');
 
 assert.strictEqual(modes.sample(['SDR', 'PCM', 'Stereo']), false);
 assert.strictEqual(modes.sample(['SDR', 'PCM', 'Stereo']), false);
@@ -22,8 +23,9 @@ assert.strictEqual(modes.sample(['HDR10', 'PCM', 'Stereo']), false);
 
 var replies = {
   '?P': 'PWR0', '?F': 'FN25', '?AST': 'AST3102000000000000000000000111111010000000000020000000990',
-  '?S': 'SR0006', '?V': 'VOL092', '?M': 'MUT1'
+  '?S': 'SR0006', '?V': 'VOL092', '?M': 'MUT1', '?SPK': 'SPK3', '?SSF': 'SSF11', '?L': 'LM0405', '0003SR': 'SR0003'
 };
+var modeCommands = 0;
 var server = net.createServer(function (socket) {
   var buffer = '';
   socket.setEncoding('ascii');
@@ -32,7 +34,8 @@ var server = net.createServer(function (socket) {
     if (!buffer.endsWith('\r')) return;
     var reply = replies[buffer.trim()];
     buffer = '';
-    assert.ok(reply, 'only known read-only commands are sent');
+    assert.ok(reply, 'only expected commands are sent');
+    if (reply === 'SR0003') modeCommands++;
     socket.write('Z2F99\r\n' + reply.slice(0, 2));
     setImmediate(function () { socket.write(reply.slice(2) + '\r\n'); });
   });
@@ -42,15 +45,51 @@ server.listen(0, '127.0.0.1', function () {
   pioneer.readStatus(config, function (error, reading) {
     assert.ifError(error);
     assert.deepStrictEqual(reading, {
-      on: true, input: '25', codec: 'Dolby Atmos over Dolby TrueHD',
-      audio: 'Dolby Atmos over Dolby TrueHD · 48 kHz', mode: 'Auto Surround', volume: -34.5, mute: false
+      on: true, input: '25', codec: 'Dolby Atmos over Dolby TrueHD', audioGroup: 'surround',
+      audio: 'Dolby Atmos over Dolby TrueHD · 48 kHz', modeCode: '0006', mode: 'Auto Surround', playingMode: 'Straight Decode', volume: -34.5, mute: false,
+      speakers: { channels: ['L', 'C', 'R', 'SL', 'SR', 'SBL', 'SBR'], speakerCount: 7, subwooferCount: 0,
+        banks: 'A+B', setupCode: '11', text: '7 speaker channels · Front L/C/R · Surround L/R · Rear L/R · Speaker terminals A+B' }
     });
     replies['?P'] = 'PWR1';
     pioneer.readStatus(config, function (standbyError, standby) {
       assert.ifError(standbyError);
       assert.deepStrictEqual(standby, { on: false });
-      server.close();
-      console.log('Shield mode changes and Pioneer status queries passed');
+      replies['?P'] = 'PWR0';
+      pioneer.selectMode(config, '06', '0003', function (changedInputError) {
+        assert(/input changed/.test(changedInputError.message));
+        assert.strictEqual(modeCommands, 0);
+        pioneer.selectMode(config, '25', '0003', function (modeError) {
+          assert.ifError(modeError);
+          assert.strictEqual(modeCommands, 1);
+          server.close();
+          console.log('Shield mode changes, Pioneer status and mode commands passed');
+        });
+      });
     });
   });
 });
+
+var config = rules.validate({ enabled: true, rules: [
+  { input: '*', tvInput: '', audio: 'stereo', mode: '0003' },
+  { input: '*', tvInput: '', audio: 'surround', mode: '0006' },
+  { input: '25', tvInput: '', audio: 'stereo', mode: '0010' },
+  { input: '06', tvInput: 'HDMI 3', audio: 'any', mode: '0006' },
+  { input: '53', tvInput: '', audio: 'any', mode: '0003' },
+  { input: '25', tvInput: '', audio: 'codec:Dolby TrueHD', mode: '0007' }
+] }).value;
+var controller = rules.create();
+var stereo = { on: true, input: '25', audioGroup: 'stereo', codec: 'PCM', modeCode: '0006' };
+var surround = { on: true, input: '25', audioGroup: 'surround', codec: 'Dolby TrueHD', modeCode: '0006' };
+assert.strictEqual(rules.matchingRule(config.rules, stereo, 'HDMI 1').mode, '0010');
+assert.strictEqual(rules.matchingRule(config.rules, surround, 'HDMI 1').mode, '0007');
+assert.strictEqual(rules.matchingRule(config.rules, Object.assign({}, stereo, { input: '06' }), 'HDMI 3').mode, '0006');
+assert.strictEqual(rules.matchingRule(config.rules, Object.assign({}, surround, { input: '53' }), '').mode, '0003');
+assert.strictEqual(controller.observe(config, stereo, 'HDMI 1', 0), null);
+assert.strictEqual(controller.observe(config, stereo, 'HDMI 1', 14999), null);
+assert.strictEqual(controller.observe(config, stereo, 'HDMI 1', 15000), '0010');
+assert.strictEqual(controller.observe(config, Object.assign({}, stereo, { modeCode: '0010' }), 'HDMI 1', 16000), null);
+assert.strictEqual(controller.observe(config, stereo, 'HDMI 1', 17000), null);
+assert.strictEqual(controller.observe(config, surround, 'HDMI 1', 18000), null);
+assert.strictEqual(controller.observe(config, surround, 'HDMI 1', 21000), '0007');
+assert.strictEqual(controller.observe(config, surround, 'HDMI 1', 23000), '0007');
+assert.strictEqual(controller.observe(config, surround, 'HDMI 1', 25000), null);

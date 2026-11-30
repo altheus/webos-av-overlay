@@ -9,6 +9,7 @@
 // The Plex token and Jellyfin API key are write-only: never sent back to the browser or written to the log.
 
 var shared = require('./shared.js');
+var pioneerRules = require('./pioneer-rules.js');
 
 var HOST_RE = /^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$/;
 var IP_RE = /^[0-9A-Fa-f:.]+$/;
@@ -68,7 +69,7 @@ module.exports = function createSetup(ctx) {
       return { app: r.app, kind: kind, program: r.program, decoder: r.decoder };
     });
     var data = JSON.stringify({
-      programs: L.programs, decoders: L.decoders, inputs: L.inputs, choices: L.choices,
+      pioneer: ctx.getPioneerProfile(), programs: L.programs, decoders: L.decoders, inputs: L.inputs, choices: L.choices,
       sound: { enabled: !!sound.enabled, tvInput: sound.tvInput || 'audio1', appInput: sound.appInput || '',
         default: sound.default || null, rules: rulesForPage, seen: sound.seen || [] }
     }).replace(/</g, '\\u003c');
@@ -93,6 +94,7 @@ module.exports = function createSetup(ctx) {
       'p{margin:0 0 14px;color:#8b8b93;font-size:14px}label{display:block;margin:12px 0 4px;color:#c8c8ce;font-size:14px}' +
       'input[type=text],input[type=password],input[type=number],select{width:100%;box-sizing:border-box;padding:10px 12px;font:inherit;color:#fff;background:#1b1b20;border:1px solid #3a3a42;border-radius:10px}' +
       '.row{display:flex;gap:10px}.row>div{flex:1}.row>div.narrow{flex:0 0 110px}.check{display:flex;align-items:center;gap:8px;margin:12px 0;color:#c8c8ce}' +
+      '.pioneer-rule>div{flex:1;min-width:0}.pioneer-rule{align-items:end}' +
       '.filters{display:flex;flex-wrap:wrap;gap:6px 18px;margin:6px 0 8px}.filters label{display:flex;align-items:center;gap:6px;margin:0;font-size:14px}.rule{display:flex;gap:8px;margin:8px 0;align-items:center}.rule .appwrap{flex:1.3;display:flex;flex-direction:column;gap:6px;min-width:0}.rule .appwrap select,.rule .appwrap input{width:100%}.rule select{flex:1}.rule button{flex:0 0 auto}' +
       'nav{margin-top:22px;display:flex;gap:10px;flex-wrap:wrap}button,a.btn{font:inherit;color:#fff;text-decoration:none;background:#2a2a31;border:1px solid #3a3a42;padding:9px 14px;border-radius:10px;cursor:pointer}' +
       'button.primary{background:#2f5d3f;border-color:#3f7255}button:hover,a.btn:hover{filter:brightness(1.15)}#msg{margin-top:16px;min-height:22px;font-size:14px}.ok{color:#9fe0b6}.bad{color:#ffaaaa}' +
@@ -150,7 +152,12 @@ module.exports = function createSetup(ctx) {
         var checked = (s.hiddenRows || []).indexOf(k) < 0;
         return '<label><input type="checkbox" class="rowVis" value="' + k + '"' + (checked ? ' checked' : '') + '> ' + l + '</label>';
       }).join('') + '</div>' +
-      '</details><details><summary>' + ico('chev') + ico('sound') + 'Sound program per app (Yamaha)</summary>' +
+      '</details>' +
+      (s.pioneer ? '<details open><summary>' + ico('chev') + ico('sound') + 'Pioneer listening modes</summary>' +
+        '<div class="check"><input id="pioneerEnabled" type="checkbox"><label for="pioneerEnabled" style="margin:0">Switch listening modes automatically</label></div>' +
+        '<p>Choose a receiver input and, if needed, a TV input or audio format. A rule for a specific TV input takes priority, followed by receiver input and audio format.</p>' +
+        '<div id="pioneerRules"></div><nav><button id="addPioneerRule">Add rule</button></nav><p id="pioneerNow" style="margin-top:14px"></p></details>' : '') +
+      '<details' + (s.pioneer ? ' hidden' : '') + '><summary>' + ico('chev') + ico('sound') + 'Sound program per app (Yamaha)</summary>' +
       '<p>Choose the receiver sound program for each app or input. LG apps (installed on this TV), Live TV and HDMI inputs are detected on the TV; Apple TV apps are sent by Home Assistant (see docs/HOME-ASSISTANT.md). A rule picked as an LG app only applies to the LG app, and one picked as an Apple TV app only to the Apple TV, so the two Netflix entries can differ. The receiver is only changed while it is on the input below.</p>' +
       '<div class="check"><input id="sEnabled" type="checkbox"><label for="sEnabled" style="margin:0">Switch the sound program automatically</label></div>' +
       '<div class="row stack"><div><label for="sTv">Receiver input the TV is on</label><select id="sTv"></select></div>' +
@@ -161,7 +168,7 @@ module.exports = function createSetup(ctx) {
       '<nav><button id="addRule">Add rule</button><button id="refreshApps">Refresh app list</button><button id="applyNow">Apply now (saved rules)</button></nav>' +
       '<p id="soundNow" style="margin-top:14px"></p>' +
       '</details>' +
-      '<nav><button id="save" class="primary">Save</button><button id="testAmp">Test receiver</button><button id="testPlex">Test Plex</button><button id="testJellyfin">Test Jellyfin</button>' +
+      '<nav><button id="save" class="primary">Save</button><button id="testAmp"' + (s.pioneer ? ' hidden' : '') + '>Test receiver</button><button id="testPlex">Test Plex</button><button id="testJellyfin">Test Jellyfin</button>' +
       '<a class="btn" href="/status">Status page</a></nav><div id="msg"></div>' +
       '<footer>AV Overlay' + (shared.APP_VERSION ? ' v' + esc(shared.APP_VERSION) : '') + '</footer></main>' +
       '<script type="application/json" id="data">' + data + '</script>' +
@@ -213,19 +220,32 @@ module.exports = function createSetup(ctx) {
       'function collect(){var rules=[];Array.prototype.forEach.call($("rules").children,function(d){var k=d.children;' +
       'var sel=k[0].children[0],txt=k[0].children[1],kind="any",name;if(sel.value==="__other"){name=txt.value}else{var i=sel.value.indexOf("|");kind=sel.value.slice(0,i);name=sel.value.slice(i+1)}rules.push({app:name.trim(),kind:kind,program:k[1].value,decoder:k[2].value})});' +
       'return{enabled:$("sEnabled").checked,tvInput:$("sTv").value,appInput:$("sAppIn").value,default:{program:$("dProg").value,decoder:$("dDec").value},rules:rules}}' +
+      'function pioneerSelect(label, values, current){var wrap=document.createElement("div"),l=document.createElement("label"),sel=document.createElement("select");' +
+      'l.textContent=label;values.forEach(function(v){opt(sel,v[0],v[1],current)});l.appendChild(sel);wrap.appendChild(l);return wrap}' +
+      'function addPioneerRule(rule){var p=D.pioneer,row=document.createElement("div");row.className="rule pioneer-rule";' +
+      'var inputs=[["*","Any receiver input"]].concat(Object.keys(p.inputs).map(function(k){return [k,p.inputs[k]]}));' +
+      'if(rule.input&&rule.input!=="*"&&!p.inputs[rule.input])inputs.push([rule.input,"Input "+rule.input]);' +
+      'row.appendChild(pioneerSelect("Receiver input",inputs,rule.input));' +
+      'row.appendChild(pioneerSelect("TV input",p.tvInputs.map(function(v){return [v,v||"Any TV input"]}),rule.tvInput));' +
+      'row.appendChild(pioneerSelect("Audio",p.audioChoices.map(function(v){var labels={any:"Any audio",stereo:"Stereo or mono",surround:"Surround"};return [v,labels[v]||v.slice(6)]}),rule.audio));' +
+      'row.appendChild(pioneerSelect("Listening mode",[["","Choose a mode"]].concat(Object.keys(p.modes).map(function(k){return [k,p.modes[k]]})),rule.mode));' +
+      'var remove=document.createElement("button");remove.textContent="Remove";remove.onclick=function(){row.remove()};row.appendChild(remove);$("pioneerRules").appendChild(row)}' +
+      'function collectPioneer(){var rules=Array.prototype.map.call($("pioneerRules").children,function(row){var s=row.querySelectorAll("select");return {input:s[0].value,tvInput:s[1].value,audio:s[2].value,mode:s[3].value}});return {enabled:$("pioneerEnabled").checked,rules:rules}}' +
+      'if(D.pioneer){$("pioneerEnabled").checked=D.pioneer.config.enabled;D.pioneer.config.rules.forEach(addPioneerRule);$("addPioneerRule").onclick=function(){addPioneerRule({})}}' +
       'function body(){var b={ampHost:$("ampHost").value.trim(),ampPort:$("ampPort").value,plexUrl:$("plexUrl").value.trim(),plexToken:$("plexToken").value,' +
       'plexPlayer:$("plexPlayer").value.trim(),jellyfinUrl:$("jellyfinUrl").value.trim(),jellyfinApiKey:$("jellyfinApiKey").value,' +
       'jellyfinDevice:$("jellyfinDevice").value.trim(),autoInfo:$("autoInfo").checked,tvAudio:$("tvAudio").checked,corner:$("corner").value,volumeDisplay:$("volMode").value,' +
       'infoLayout:$("iLayout").value,infoShowMs:Math.round(Number($("iShow").value))*1000,infoDelayMs:Math.round(Number($("iDelay").value))*1000,' +
       'volFontSize:Number($("volFont").value),infoFontSize:Number($("infoFont").value),infoTypeface:$("infoTypeface").value,' +
       'hiddenRows:Array.prototype.filter.call(document.querySelectorAll(".rowVis"),function(c){return !c.checked}).map(function(c){return c.value}),' +
-      'sound:collect()};if($("plexClear"))b.plexClear=$("plexClear").checked;if($("jellyfinClear"))b.jellyfinClear=$("jellyfinClear").checked;return b}' +
+      'sound:collect()};if(D.pioneer){b.pioneerRules=collectPioneer();delete b.sound}if($("plexClear"))b.plexClear=$("plexClear").checked;if($("jellyfinClear"))b.jellyfinClear=$("jellyfinClear").checked;return b}' +
       'function post(p,b){return fetch(p,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b||{})}).then(function(r){return r.json()})}' +
       '$("save").onclick=function(){say("Saving...",true);post("/setup/save",body()).then(function(j){if(j.ok){say("Saved.",true);window.setTimeout(function(){location.reload()},700)}else say(j.error||"Could not save",false)}).catch(function(){say("Request failed",false)})};' +
       '$("testAmp").onclick=function(){say("Testing...",true);var b=body();post("/setup/test",{kind:"amp",host:b.ampHost,port:b.ampPort}).then(function(j){say(j.ok?"Receiver found: "+j.model+(j.version?" (API "+j.version+")":""):(j.error||"No answer"),j.ok)}).catch(function(){say("Request failed",false)})};' +
       '$("testPlex").onclick=function(){say("Testing...",true);var b=body();post("/setup/test",{kind:"plex",url:b.plexUrl,token:b.plexToken}).then(function(j){say(j.ok?"Plex answered ("+j.sessions+" active session"+(j.sessions===1?"":"s")+")":(j.error||"No answer"),j.ok)}).catch(function(){say("Request failed",false)})};' +
       '$("testJellyfin").onclick=function(){say("Testing...",true);var b=body();post("/setup/test",{kind:"jellyfin",url:b.jellyfinUrl,apiKey:b.jellyfinApiKey}).then(function(j){say(j.ok?"Jellyfin answered ("+j.sessions+" active session"+(j.sessions===1?"":"s")+")":(j.error||"No answer"),j.ok)}).catch(function(){say("Request failed",false)})};' +
       'function now(){fetch("/setup/sound/state",{cache:"no-store"}).then(function(r){return r.json()}).then(function(j){var c=j.current||{};' +
+      'if(D.pioneer){var p=j.pioneer;$("pioneerNow").textContent=p?[(D.pioneer.inputs[p.input]||"Input "+p.input),p.mode,p.audio,p.speakers,p.target?"Rule selects "+p.target:""].filter(Boolean).join(" · "):"Waiting for the Pioneer";return}' +
       '$("soundNow").textContent="Right now: "+(c.key||"nothing recognised")+(c.pushed?" (app sent by Home Assistant)":"")+" - last action: "+((c.last&&c.last.result)||"none")}).catch(function(){})}' +
       '$("applyNow").onclick=function(){post("/setup/sound/apply").then(function(){window.setTimeout(now,1500)})};' +
       '$("refreshApps").onclick=function(){say("Refreshing…",true);fetch("/setup/sound/refresh",{cache:"no-store"}).then(function(r){return r.json()}).then(function(j){if(j.ok){D.choices=j.choices;refreshAll();say("App list refreshed.",true)}else say(j.error||"Refresh failed",false)}).catch(function(){say("Request failed",false)})};' +
@@ -335,6 +355,12 @@ module.exports = function createSetup(ctx) {
       if (ctx.volumeModes.indexOf(b.volumeDisplay) < 0) return { error: 'Unknown volume display' };
       out.volumeDisplay = b.volumeDisplay;
     }
+    if (b.pioneerRules !== undefined) {
+      if (!ctx.getPioneerProfile()) return { error: 'Pioneer profile is unavailable' };
+      var ruleResult = pioneerRules.validate(b.pioneerRules);
+      if (ruleResult.error) return ruleResult;
+      out.pioneerRules = ruleResult.value;
+    }
     if (b.sound !== undefined) {
       var sv = ctx.profiles.validate(b.sound);
       if (sv.error) return { error: sv.error };
@@ -385,7 +411,7 @@ module.exports = function createSetup(ctx) {
       return true;
     }
     if (path === '/setup/sound/state' && req.method === 'GET') {
-      send(res, 200, { current: ctx.profiles.current() });
+      send(res, 200, { current: ctx.profiles.current(), pioneer: ctx.getPioneerState() });
       return true;
     }
     if (path === '/setup/sound/apply' && req.method === 'POST') {

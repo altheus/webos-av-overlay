@@ -13,6 +13,9 @@ var shared = require('./shared.js');
 
 // Settings live in SETTINGS_FILE (written by the installer and the /setup page); environment variables are fallbacks.
 var pioneer = null;
+var pioneerProtocol = require('./pioneer.js');
+var pioneerRules = require('./pioneer-rules.js');
+var pioneerSettings = { enabled: false, rules: [] };
 var AMP_HOST = process.env.EARC_AMP_HOST || '';
 var AMP_PORT = Number(process.env.EARC_AMP_PORT) || 80;
 var EVENT_PORT = 41100;
@@ -85,6 +88,10 @@ try {
   var loaded = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'));
   autoInfo = loaded.autoInfo !== false;
   if (loaded.pioneer && loaded.pioneer.host) pioneer = loaded.pioneer;
+  if (pioneer && loaded.pioneerRules) {
+    var ruleSettings = pioneerRules.validate(loaded.pioneerRules);
+    if (ruleSettings.value) pioneerSettings = ruleSettings.value;
+  }
   tvAudio = loaded.tvAudio === true;
   pinWanted = loaded.pinOnTv === true;
   if (CORNERS.indexOf(loaded.corner) >= 0) corner = loaded.corner;
@@ -123,8 +130,9 @@ function saveSettings() {
       infoShowMs: infoShowMs, infoDelayMs: infoDelayMs, infoLayout: infoLayout, hiddenRows: hiddenRows.length ? hiddenRows : undefined, rowOrder: rowOrder.length ? rowOrder : undefined,
       volFontSize: volFontSize !== 100 ? volFontSize : undefined, infoFontSize: infoFontSize !== 100 ? infoFontSize : undefined,
       infoTypeface: infoTypeface !== 'default' ? infoTypeface : undefined,
-      pioneer: pioneer || undefined, plex: plexSettings || undefined, jellyfin: jellyfinSettings || undefined, sound: soundSettings || undefined }, null, 1)); // 0600: may hold the Plex token / Jellyfin API key
-  } catch (e) { log('settings save failed: ' + e.message); }
+      pioneer: pioneer || undefined, pioneerRules: pioneer ? pioneerSettings : undefined, plex: plexSettings || undefined, jellyfin: jellyfinSettings || undefined, sound: soundSettings || undefined }, null, 1)); // 0600: may hold the Plex token / Jellyfin API key
+    return true;
+  } catch (e) { log('settings save failed: ' + e.message); return false; }
 }
 var infoTimer = null, signalInFlight = false, tvPinned = false; // tvPinned: info bar held on screen (reported by the app)
 
@@ -294,7 +302,7 @@ setInterval(reachTick, 1000);
 function orderedKeys() { // every row key, in the order set on /status (keys it does not mention keep their default order, after the others)
   return rowOrder.concat(ROW_KEYS.filter(function (k) { return rowOrder.indexOf(k) < 0; }));
 }
-var UNLABELLED_OVERLAY_ROWS = ['program', 'audio', 'video'];
+var UNLABELLED_OVERLAY_ROWS = ['program', 'audio', 'video', 'speakers'];
 function overlayLine(key, value) {
   if (!value || hiddenRows.indexOf(key) >= 0) return null;
   return UNLABELLED_OVERLAY_ROWS.indexOf(key) >= 0 ? value : shared.ROW_LABELS[key] + ': ' + value;
@@ -319,11 +327,12 @@ function launchInfo(pin, modesOnly) {
   } else {
     head = [];
     by = { program: overlayLine('program', state.program), volume: overlayLine('volume', vol), source: overlayLine('source', sourceLabel()), app: overlayLine('app', al), audio: overlayLine('audio', state.audio), tvaudio: overlayLine('tvaudio', tva), plex: overlayLine('plex', plex), jellyfin: overlayLine('jellyfin', jelly),
-      processing: overlayLine('processing', state.processing), video: overlayLine('video', state.video), colour: overlayLine('colour', state.colour) };
+      processing: overlayLine('processing', state.processing), video: overlayLine('video', state.video),
+      speakers: overlayLine('speakers', pioneerSpeakerText()), colour: overlayLine('colour', state.colour) };
   }
   if (modesOnly) {
     head = [];
-    by = { video: by.video, audio: by.audio, program: by.program };
+    by = { video: by.video, audio: by.audio, program: by.program, speakers: by.speakers };
   }
   var segs = head.concat(orderedKeys().map(function (k) { return by[k]; })).filter(function (x) { return !!x; });
   if (modesOnly && !segs.length) return;
@@ -471,7 +480,8 @@ function snapshot() {
   var up = ampReachable();
   return { version: shared.APP_VERSION, tvName: state.tvName, sourceLabel: sourceLabel(), reachable: up, receiverSet: receiverSet(), receiver: pioneer ? 'Pioneer' : (AMP_HOST ? 'Yamaha' : null), infoShowMs: infoShowMs, infoTypeface: infoTypeface, lastOk: state.lastOk ? state.lastOk.toISOString() : null, receiverNote: up ? null : lastSeenText(),
     program: up ? state.program : null, volume: up ? state.volume : null, mute: state.mute, source: state.source, audio: up ? state.audio : null, tvAudio: tvAudio ? state.tvAudio : null,
-    plex: state.plex, jellyfin: state.jellyfin, processing: up ? state.processing : null, video: state.video, colour: state.colour, pinned: tvPinned, autoInfo: autoInfo, volumeText: up ? state.volumeText : null, ampInput: up ? state.ampInput : null, ampLocal: up && state.ampLocal, nowPlaying: up ? state.nowPlaying : null, app: profiles ? profiles.current().key : null, appKind: profiles ? profiles.current().kind : null, appLabel: appLabel(),
+    plex: state.plex, jellyfin: state.jellyfin, processing: up ? state.processing : null, video: state.video, colour: state.colour, pinned: tvPinned, autoInfo: autoInfo, speakerOutput: pioneerSpeakerText(),
+    speakers: pioneerSpeakerText() ? currentPioneer.speakers : null, volumeText: up ? state.volumeText : null, ampInput: up ? state.ampInput : null, ampLocal: up && state.ampLocal, nowPlaying: up ? state.nowPlaying : null, app: profiles ? profiles.current().key : null, appKind: profiles ? profiles.current().kind : null, appLabel: appLabel(),
     updated: state.updated ? state.updated.toISOString() : null };
 }
 
@@ -491,7 +501,7 @@ function infoRows(d) {
   } else {
     rows = [R('program', d.program), R('volume', volume), R('source', d.sourceLabel || d.source), R('app', d.appLabel), R('audio', d.audio), R('tvaudio', d.tvAudio),
       R('plex', d.plex ? d.plex.replace(/^Plex: /, '') : null), R('jellyfin', d.jellyfin ? d.jellyfin.replace(/^Jellyfin: /, '') : null),
-      R('processing', d.processing), R('video', d.video), R('colour', d.colour)];
+      R('processing', d.processing), R('video', d.video), R('speakers', d.speakerOutput), R('colour', d.colour)];
   }
   rows = rows.filter(function (r) { return r[1] !== null && r[1] !== undefined && r[1] !== ''; });
   // the switchable rows go in the chosen order; rows that are not switchable (Volume, ...) keep their places
@@ -621,7 +631,13 @@ function applySettings(v) {
   if (v.sound) soundSettings = v.sound;
   if (newPlex) { plexSettings = newPlex; legacyPlex.at = 0; }
   if (newJellyfin) jellyfinSettings = newJellyfin;
-  saveSettings();
+  var oldPioneerSettings = pioneerSettings;
+  if (v.pioneerRules) pioneerSettings = v.pioneerRules;
+  if (!saveSettings()) {
+    pioneerSettings = oldPioneerSettings;
+    return { error: 'Could not save settings on the TV' };
+  }
+  if (JSON.stringify(oldPioneerSettings) !== JSON.stringify(pioneerSettings)) pioneerController.reset();
   log('settings saved (amp ' + (AMP_HOST || 'not set') + ':' + AMP_PORT + ', corner ' + corner + ', auto info ' + (autoInfo ? 'on' : 'off') +
     ', plex ' + (readPlexConfig() ? 'on' : 'off') + ', jellyfin ' + (readJellyfinConfig() ? 'on' : 'off') + ')');
   if (ampChanged) {
@@ -658,6 +674,21 @@ var setupHandler = require('./setup.js')({
       plexUrl: p ? p.url : '', plexPlayer: p && p.player_ip ? p.player_ip : '', plexTokenSet: !!p,
       jellyfinUrl: j ? j.url : '', jellyfinDevice: j && j.deviceName ? j.deviceName : '', jellyfinApiKeySet: !!j,
       volFontSize: volFontSize, infoFontSize: infoFontSize, infoTypeface: infoTypeface };
+  },
+  getPioneerProfile: function () {
+    if (!pioneer) return null;
+    var inputs = Object.assign({}, pioneerRules.inputs);
+    inputs[pioneer.input] = 'Shield';
+    if (currentPioneer && !inputs[currentPioneer.input]) inputs[currentPioneer.input] = 'Input ' + currentPioneer.input;
+    return { config: pioneerSettings, inputs: inputs, tvInputs: pioneerRules.tvInputs,
+      audioChoices: pioneerRules.audioChoices, modes: pioneerProtocol.modes };
+  },
+  getPioneerState: function () {
+    if (!pioneer || !currentPioneer || !ampReachable()) return null;
+    var rule = pioneerRules.matchingRule(pioneerSettings.rules, currentPioneer, state.video ? state.source : '');
+    return { input: currentPioneer.input, tvInput: state.source, mode: state.program,
+      audio: currentPioneer.audio, speakers: currentPioneer.speakers.text,
+      controlling: tvPower === 'Active' && pioneerSettings.enabled, target: pioneerSettings.enabled && rule ? pioneerProtocol.modes[rule.mode] : null };
   },
   getPlexSecret: function () { return readPlexConfig(); },
   getJellyfinSecret: function () { return readJellyfinConfig(); },
@@ -1009,8 +1040,27 @@ function startVideoWatch() {
 
 // ---------- Shield split-HDMI mode changes ----------
 var modeChanges = require('./mode-changes.js')();
-var pioneerProtocol = require('./pioneer.js');
+var currentPioneer = null;
+var pioneerController = pioneerRules.create();
+var pioneerModeInFlight = false, tvPower = null;
 var pioneerInFlight = false, pioneerOnline = false, pioneerCodec = null;
+
+function pioneerSpeakerText() {
+  return pioneer && currentPioneer && ampReachable() ? currentPioneer.speakers.text : null;
+}
+
+function applyPioneerMode(amp) {
+  if (tvPower !== 'Active') { pioneerController.reset(); return; }
+  if (pioneerModeInFlight) return;
+  var mode = pioneerController.observe(pioneerSettings, amp, state.video ? state.source : '', Date.now());
+  if (!mode) return;
+  pioneerModeInFlight = true;
+  pioneerProtocol.selectMode(pioneer, amp.input, mode, function (error) {
+    pioneerModeInFlight = false;
+    if (error) log('Pioneer listening mode: ' + error.message);
+    else log('Pioneer input ' + amp.input + ': selected ' + pioneerProtocol.modes[mode]);
+  });
+}
 
 function pollPioneer() {
   if (pioneerInFlight) return;
@@ -1021,33 +1071,43 @@ function pollPioneer() {
     lastError = error ? error.message : null;
     pioneerOnline = !error && amp.on;
     if (!pioneerOnline) {
+      currentPioneer = null;
+      applyPioneerMode(error ? null : amp);
       state.audio = state.program = pioneerCodec = null;
       state.volume = state.volumeText = null;
       state.mute = false;
       return;
     }
-    var shieldAudio = amp.input === pioneer.input;
+    currentPioneer = amp;
     state.lastOk = state.updated = new Date();
-    state.audio = shieldAudio ? amp.audio : null;
-    state.program = shieldAudio ? amp.mode : null;
-    pioneerCodec = shieldAudio ? amp.codec : null;
+    state.audio = amp.audio;
+    state.program = [amp.mode, amp.playingMode !== amp.mode ? amp.playingMode : null].filter(Boolean).join(' · ') || null;
+    pioneerCodec = amp.codec;
     state.volume = amp.volume;
     state.volumeText = amp.volume === null ? null : amp.volume.toFixed(1) + ' dB';
     state.mute = amp.mute;
+    applyPioneerMode(amp);
   });
 }
 
 function checkShieldModes() {
-  if (state.source !== pioneer.tvInput) return;
-  var inputApp = 'com.webos.app.hdmi' + pioneer.tvInput.slice(-1);
+  var onShield = state.source === pioneer.tvInput;
+  var amp = ampReachable();
+  var rule = amp && pioneerRules.matchingRule(pioneerSettings.rules, currentPioneer, state.source);
+  var otherHdmi = rule && rule.input === currentPioneer.input && rule.tvInput === state.source &&
+    /^HDMI [1-4]$/.test(state.source);
+  if (!onShield && !otherHdmi) return;
+  var inputApp = 'com.webos.app.hdmi' + state.source.slice(-1);
   // A menu or an HDMI relock can interrupt the picture. Keep the established
   // mode but clear the observations so the next valid picture must settle.
   if (!state.video || menuOpen || (lastFg && lastFg !== inputApp && lastFg !== APP_ID)) {
     modeChanges.sample([]);
     return;
   }
-  var amp = ampReachable();
-  var changed = modeChanges.sample([state.video, amp && pioneerCodec, amp && state.program]);
+  if (onShield && amp && currentPioneer.input !== pioneer.input) return;
+  var speakers = amp && currentPioneer.speakers;
+  var speakerKey = speakers && speakers.channels.length ? speakers.channels.join('/') + '|' + speakers.banks : null;
+  var changed = modeChanges.sample([state.video, amp && pioneerCodec, amp && state.program, speakerKey]);
   if (changed && autoInfo) launchInfo(false, !tvPinned);
 }
 
@@ -1268,7 +1328,11 @@ require('./orphan.js').start({ runtimeDir: __dirname, appId: APP_ID, log: log, o
 fetchStatus(true);
 fetchSignal();
 startVideoWatch();
-if (pioneer) setInterval(checkShieldModes, POLL_MS);
+if (pioneer) {
+  subscriptions.push(shared.lunaSubscribe(LUNA, 'luna://com.webos.service.tvpower/power/getPowerState',
+    '{"subscribe":true}', function (result) { tvPower = result.state || null; }, log, 'TV power'));
+  setInterval(checkShieldModes, POLL_MS);
+}
 else setInterval(function () { fetchStatus(true); }, RESUBSCRIBE_MS);
 setInterval(function () { fetchStatus(false); }, POLL_MS);
 setInterval(fetchSignal, SIGNAL_POLL_MS);

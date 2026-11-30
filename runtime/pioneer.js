@@ -20,15 +20,24 @@ var rates = {
 };
 var modes = {
   '0001': 'Stereo', '0003': 'Front Stage Surround Advance', '0006': 'Auto Surround',
-  '0007': 'Direct', '0008': 'Pure Direct', '0010': 'Standard'
+  '0007': 'Direct', '0008': 'Pure Direct', '0010': 'Standard',
+  '0040': 'Dolby Surround', '0041': 'Extended Stereo', '0042': 'Neural:X'
 };
 
-var queries = [
+// Selected mode (SR) and the playing mode (LM) are separate Pioneer reports.
+var playingModes = {
+  '010c': '2ch Straight Decode', '0110': 'Stereo', '0117': 'Dolby Surround',
+  '0118': 'Extended Stereo', '1108': 'Multichannel Straight Decode', '110f': 'Dolby Surround',
+  '020f': 'Front Stage Surround Advance', '0401': 'Stereo', '0405': 'Straight Decode'
+};
+
+var statusQueries = [
   ['?P', /^PWR([01])$/], ['?F', /^FN(\d{2})$/], ['?AST', /^AST(\d{4,})$/],
-  ['?S', /^SR(\d{4})$/], ['?V', /^VOL(\d{3})$/], ['?M', /^MUT([01])$/]
+  ['?S', /^SR(\d{4})$/], ['?V', /^VOL(\d{3})$/], ['?M', /^MUT([01])$/],
+  ['?SPK', /^SPK(\d)$/], ['?SSF', /^SSF(\d{2})$/], ['?L', /^LM([0-9a-f]{4})$/i]
 ];
 
-function readStatus(config, callback) {
+function exchange(config, queries, accept, callback) {
   var socket = net.createConnection(config.port, config.host);
   var ended = false, buffer = '', index = 0, values = [];
   var deadline = setTimeout(function () { finish(new Error('Pioneer query timed out')); }, 1400);
@@ -44,18 +53,7 @@ function readStatus(config, callback) {
   function requestNext() {
     if (ended) return;
     if (index === queries.length) {
-      var signal = values[2] || '';
-      var codec = codecs[signal.slice(0, 2)];
-      var rate = rates[signal.slice(2, 4)];
-      finish(null, {
-        on: true,
-        input: values[1],
-        codec: codec || null,
-        audio: codec ? [codec, rate].filter(Boolean).join(' · ') : null,
-        mode: values[3] ? (modes[values[3]] || 'SR' + values[3]) : null,
-        volume: values[4] ? (Number(values[4]) - 161) / 2 : null,
-        mute: values[5] === '0'
-      });
+      finish(null, values);
       return;
     }
     socket.write(queries[index][0] + '\r');
@@ -73,12 +71,104 @@ function readStatus(config, callback) {
     // the outstanding query, then send the next query after this batch.
     for (var i = 0; i < lines.length; i++) {
       var reply = queries[index][1].exec(lines[i]);
-      if (!reply && !(index >= 2 && /^E\d\d$/.test(lines[i]))) continue;
-      if (index === 0 && reply[1] === '1') return finish(null, { on: false });
-      values[index++] = reply ? reply[1] : null;
+      if (!reply && !/^E\d\d$/.test(lines[i])) continue;
+      var value = reply ? reply[1] : null;
+      values[index] = value;
+      var decision = accept(index++, value);
+      if (decision === false) return finish(null, values);
+      if (decision instanceof Error) return finish(decision);
       return requestNext();
     }
   });
 }
 
-module.exports = { readStatus: readStatus };
+function audioGroup(code, payload) {
+  var flags = payload.slice(4, 20);
+  var channels = (flags.match(/1/g) || []).length;
+  // Atmos and DTS-ES have a surround presentation even if the amp
+  // reports no discrete input-channel flags for the bitstream.
+  if (/^(07|08|10|11|29|30|31)$/.test(code)) return 'surround';
+  if (channels > 2 || /1/.test(flags.slice(3))) return 'surround';
+  if (channels) return 'stereo';
+  if (/^(06|17|19|2[0-7])$/.test(code)) return 'surround';
+  if (/^(03|04)$/.test(code)) return 'stereo';
+  return null;
+}
+
+// Main-zone output bits in AST order. They describe the receiver's output
+// channels, so they cannot establish whether a physical speaker is attached.
+var outputChannels = [
+  'L', 'C', 'R', 'SL', 'SR', 'SBL', 'SBC', 'SBR', 'SW',
+  'FHL', 'FHR', 'FWL', 'FWR', 'TML', 'TMR', 'TRL', 'TRR', 'SW2'
+];
+var speakerBanks = { '0': 'Off', '1': 'A', '2': 'B', '3': 'A+B' };
+
+function speakerStatus(signal, bankCode, setup, mute) {
+  var active = outputChannels.filter(function (channel, i) { return signal.charAt(25 + i) === '1'; });
+  var subwoofers = active.filter(function (channel) { return channel === 'SW' || channel === 'SW2'; });
+  var speakers = active.filter(function (channel) { return subwoofers.indexOf(channel) < 0; });
+  var parts = [];
+  if (active.length) {
+    parts.push(speakers.length + (speakers.length === 1 ? ' speaker channel' : ' speaker channels') +
+      (subwoofers.length ? ' + ' + subwoofers.length + (subwoofers.length === 1 ? ' sub' : ' subs') : ''));
+    [
+      ['Front', 'L', 'C', 'R'], ['Surround', 'SL', 'SR'], ['Rear', 'SBL', 'SBC', 'SBR'],
+      ['Front height', 'FHL', 'FHR'], ['Front wide', 'FWL', 'FWR'],
+      ['Top middle', 'TML', 'TMR'], ['Top rear', 'TRL', 'TRR']
+    ].forEach(function (group) {
+      var positions = group.slice(1).filter(function (channel) { return speakers.indexOf(channel) >= 0; });
+      if (positions.length) parts.push(group[0] + ' ' + positions.map(function (channel) { return channel.slice(-1); }).join('/'));
+    });
+  } else if (signal.length >= 33) {
+    parts.push('No speaker channels reported');
+  }
+  var banks = speakerBanks[bankCode] || null;
+  if (banks) parts.push('Speaker terminals ' + banks);
+  if (mute) parts.push('Muted');
+  return { channels: active, speakerCount: speakers.length, subwooferCount: subwoofers.length,
+    banks: banks, setupCode: setup || null, text: parts.length ? parts.join(' · ') : null };
+}
+
+function readStatus(config, callback) {
+  exchange(config, statusQueries, function (index, value) {
+    if (index === 0) return value === '0';
+    if (index === 1 && value === null) return new Error('Pioneer input was unavailable');
+  }, function (error, values) {
+    if (error) return callback(error);
+    if (values[0] !== '0') return callback(null, { on: false });
+    var signal = values[2] || '';
+    var code = signal.slice(0, 2);
+    var codec = codecs[code];
+    var rate = rates[signal.slice(2, 4)];
+    callback(null, {
+      on: true,
+      input: values[1],
+      codec: codec || null,
+      audioGroup: codec && rate ? audioGroup(code, signal) : null,
+      audio: codec ? [codec, rate].filter(Boolean).join(' · ') : null,
+      modeCode: values[3],
+      playingMode: playingModes[String(values[8]).toLowerCase()] || null,
+      mode: values[3] ? (modes[values[3]] || 'SR' + values[3]) : null,
+      volume: values[4] ? (Number(values[4]) - 161) / 2 : null,
+      mute: values[5] === '0',
+      speakers: speakerStatus(signal, values[6], values[7], values[5] === '0')
+    });
+  });
+}
+
+function selectMode(config, input, mode, callback) {
+  if (!Object.prototype.hasOwnProperty.call(modes, mode)) return callback(new Error('Unknown Pioneer mode'));
+  exchange(config, [statusQueries[0], statusQueries[1], [mode + 'SR', /^SR(\d{4})$/]], function (index, value) {
+    if (index === 0 && value !== '0') return new Error('Pioneer is in standby');
+    if (index === 1 && value !== input) return new Error('Pioneer input changed');
+    if (index === 2 && value !== mode) return new Error('Pioneer did not confirm ' + modes[mode]);
+  }, function (error) { callback(error || null); });
+}
+
+var codecNames = Object.keys(codecs).map(function (key) { return codecs[key]; });
+module.exports = {
+  readStatus: readStatus,
+  selectMode: selectMode,
+  modes: Object.freeze(modes),
+  codecs: codecNames.filter(function (name, i) { return codecNames.indexOf(name) === i; })
+};
